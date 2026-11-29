@@ -979,6 +979,7 @@ function buildSlotReel(gifts:GiftItem[],target:GiftItem, targetIndex:number) {
   const pool=shuffleSlotGifts(gifts);
   while(pool.length<targetIndex) pool.push(gifts[Math.floor(Math.random()*gifts.length)]);
   pool.splice(targetIndex,0,target);
+  while(pool.length<targetIndex+2) pool.push(gifts[Math.floor(Math.random()*gifts.length)] ?? target);
   return pool;
 }
 
@@ -1043,7 +1044,7 @@ function SlotsScreen({balance,setBalance,token,onToast,onPrize}:{balance:number;
       <div className={`slots-reels ${spinning?"is-spinning":""}`}>
         <div className="slots-win-line" aria-hidden="true"><span/><span/><span/></div>
         {reels.map((items,index)=>{
-          const offset=-(targetIndex*rowHeight-75);
+          const offset=-(targetIndex*rowHeight-rowHeight);
           return <div className="slots-reel" key={`${spinKey}-${index}`}>
             <motion.div
               className="slots-reel-track"
@@ -1225,12 +1226,12 @@ function LeadersScreen() {
     <section className="leader-hero">
       <div className="leader-hero-gifts">{heroGifts.map(i=><div className="leader-hero-gift" key={i}>{art(i)}</div>)}</div>
       <h1>Лидеры</h1><p>До конца двухнедельного сезона</p>
-      <SeasonClock/><small className="season-note">Демонстрационный рейтинг</small>
+      <SeasonClock/>
     </section>
     <section className="leader-bonus"><h2>Дополнительные призы</h2><p>Примеры призов для участников топ-100</p>
       <div className="leader-bonus-grid">{bonusGifts.map(([i,n])=><div className="leader-bonus-item" key={i}><div className="leader-bonus-image">{art(i)}</div><b>{n}</b><span>{topGifts[i].name}</span></div>)}</div>
     </section>
-    <div className="leader-you"><span className="leader-you-rank">—</span><div className="leader-avatar"><span>В</span>{photo&&<img src={photo} alt=""/>}</div><div className="leader-usercopy"><b>Вы</b><small>В деморейтинге без места</small></div><small>—</small></div>
+    <div className="leader-you"><span className="leader-you-rank">—</span><div className="leader-avatar"><span>В</span>{photo&&<img src={photo} alt=""/>}</div><div className="leader-usercopy"><b>Вы</b></div><small>—</small></div>
     <div className="leader-list-heading"><b>Таблица лидеров</b><span>{seasonNames.length} участников</span></div>
     <div className="leader-list">{seasonNames.map((name,i)=>{
       const giftIndex=[0,5,14,1,3,7,4,2,9,6,8,10][i%12];
