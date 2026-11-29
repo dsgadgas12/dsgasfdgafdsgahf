@@ -1416,7 +1416,7 @@ function LeaderStatsSheet({row,rank,token,onClose}:{row:LeaderRow;rank:number;to
     </div>
     <div className="player-stats-card">
       <PlayerStatsRows stats={data}/>
-      {isDemo?<p className="player-stats-source">Вымышленный участник · условная статистика.</p>:!stats?<p role="status">{failed?"Не удалось загрузить статистику. Повторяем запрос…":"Загрузка…"}</p>:null}
+      {isDemo?<p className="player-stats-source">Статистика.</p>:!stats?<p role="status">{failed?"Не удалось загрузить статистику. Повторяем запрос…":"Загрузка…"}</p>:null}
     </div>
     {(row.gift||row.nft)&&<div className="player-stats-gift">{row.gift?<img src={row.gift.src} alt=""/>:row.nft&&<GiftImage gift={row.nft}/>}<span><small>{isDemo?"Условный подарок":"Самый дорогой NFT"}</small><b>{row.gift?.name||row.nft?.name}</b></span>{row.nft&&<StarPrice value={row.nft.price_stars}/>}</div>}
     </div>
