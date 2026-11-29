@@ -38,7 +38,7 @@ type CrashState = {
 type OwnedGift = { uid: string; giftId: string; acquiredAt: number };
 type Page = "games"|"leaders"|"shop"|"profile"|"cases"|"case-detail"|"free-case"|"upgrade"|"slots"|"crash"|"mines"|"admin";
 type PaymentMethod = "gram"|"stars"|"gift";
-const UI_BUILD = "20261129-deploy-14-ui";
+const UI_BUILD = "20261129-deploy-14-2";
 const NAV_PAGES: Page[] = ["games","leaders","shop","profile","cases"];
 // Store only navigation preferences, never balances, inventory, credentials or payment results.
 function readUiSession():{page:Page;method:PaymentMethod;topup:boolean} {
@@ -268,6 +268,28 @@ function Modal({children,onClose,title="CloudeGift",className=""}:{children:Reac
   </motion.div>;
 }
 
+// Ask Telegram for fullscreen once per document. Do not force it again if the user exits.
+let cloudeViewportStarted = false;
+function initCloudeViewport(tg: TelegramWebApp | undefined) {
+    if (!tg || cloudeViewportStarted) return;
+    cloudeViewportStarted = true;
+    const sync = () => document.documentElement.classList.toggle("cloude-fullscreen", tg.isFullscreen === true);
+    const expand = () => { try { tg.expand(); } catch (_) {} };
+    try { tg.ready(); } catch (_) {}
+    expand();
+    sync();
+    try {
+        if (typeof tg.setHeaderColor === "function" && (!tg.isVersionAtLeast || tg.isVersionAtLeast("6.1"))) tg.setHeaderColor("#101113");
+    } catch (_) {}
+    if (!tg.initData || typeof tg.requestFullscreen !== "function" || (tg.isVersionAtLeast && !tg.isVersionAtLeast("8.0"))) return;
+    try {
+        tg.onEvent?.("fullscreenChanged", sync);
+        tg.onEvent?.("fullscreenFailed", () => { sync(); if (!tg.isFullscreen) expand(); });
+        if (!tg.isFullscreen) tg.requestFullscreen();
+        sync();
+    } catch (_) { sync(); if (!tg.isFullscreen) expand(); }
+}
+
 export default function App() {
   const [catalog,setCatalog]=useState<Catalog>(emptyCatalog);
   const {gifts,byId}=catalog;
@@ -355,8 +377,7 @@ export default function App() {
   useEffect(()=>{if(authStatus==="ready")saveUiSession(page,topupMethod,topupOpen);},[authStatus,page,topupMethod,topupOpen]);
 
   useEffect(()=>{
-    tg?.ready();
-    tg?.expand();
+    initCloudeViewport(tg);
     if(!tg?.initData){
       setAuthStatus("telegram_required");
       return;

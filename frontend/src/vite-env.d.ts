@@ -20,6 +20,10 @@ interface TelegramWebApp {
   initDataUnsafe?: { user?: TelegramWebAppUser; start_param?: string };
   ready(): void;
   expand(): void;
+  isFullscreen?: boolean;
+  requestFullscreen?(): void;
+  setHeaderColor?(color: string): void;
+  onEvent?(event: string, handler: () => void): void;
   openTelegramLink?(url: string): void;
   openLink?(url: string): void;
   openInvoice?(url: string, callback?: (status: string) => void): void;
