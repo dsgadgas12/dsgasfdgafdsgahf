@@ -453,3 +453,11 @@ button:not(:disabled):active { filter:brightness(1.13); }
 .leader-empty-state span{font-size:12px;line-height:1.5;max-width:300px}
 .info-note{font-size:10px;line-height:1.5;color:#8d919b;background:#17191f;border:1px solid #ffffff0b;border-radius:12px;padding:10px 12px}
 @media(max-width:380px){.topbar{height:82px;padding-left:12px;padding-right:12px}.brand-logo{width:180px;max-width:210px;max-height:66px}}
+
+.season-row{width:100%;text-align:left;color:inherit;background:transparent;font:inherit;border:0;border-radius:0;cursor:pointer}.leader-list>div+div{border-top:1px solid #ffffff0b}.season-note{display:block;margin-top:10px;color:#a1acba;font-size:10px}.season-detail{display:grid;gap:5px;padding:0 16px 12px 70px;color:#aeb9c6;font-size:12px}
+
+.clear-search { min-width: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; font-size: 22px; cursor: pointer; }
+.season-row[aria-expanded="true"] { background: #ffffff06; }
+.season-detail { border-inline-start: 2px solid #748aa7; margin: 0 12px 12px 48px; padding: 4px 12px; }
+.season-row:focus-visible, .clear-search:focus-visible, .upgrade-quick button:focus-visible { outline: 2px solid #86bfff; outline-offset: -3px; }
+.upgrade-quick button:disabled, .pick-card-button:disabled { opacity: .55; cursor: default; }

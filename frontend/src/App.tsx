@@ -1,3 +1,4 @@
+import { seasonNames, seasonCatalog, topGifts, heroGifts, bonusGifts } from "./data/season";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from "framer-motion";
 import {
@@ -52,12 +53,9 @@ const starTier=(n:number)=>n<=80?"star-grey":n<=300?"star-blue":n<=999?"star-pin
 const prizeName=(p:CasePrize, byId:Map<string,GiftItem>)=>isStarPrize(p)?`${fmt(starPrizeAmount(p))} ⭐`:byId.get(p.gift_id)?.name||"Подарок";
 const prettyDate=(value:string)=>new Date(value).toLocaleString("ru-RU",{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
 const formatCompactCountdown=(milliseconds:number)=>{
-  const ms=Math.max(0,Math.floor(milliseconds));
-  const hours=Math.floor(ms/3600000);
-  const minutes=Math.floor((ms%3600000)/60000);
-  const seconds=Math.floor((ms%60000)/1000);
-  const millis=ms%1000;
-  return `${String(hours).padStart(2,"0")}:${String(minutes).padStart(2,"0")}:${String(seconds).padStart(2,"0")}.${String(millis).padStart(3,"0")}`;
+  const total=Math.max(0,Math.ceil(milliseconds/1000));
+  return [Math.floor(total/3600),Math.floor(total/60)%60,total%60]
+    .map(unit=>String(unit).padStart(2,"0")).join(":");
 };
 const tap = () => window.Telegram?.WebApp?.HapticFeedback?.impactOccurred("light");
 const tgUser = () => window.Telegram?.WebApp?.initDataUnsafe?.user;
@@ -345,13 +343,20 @@ export default function App() {
     refreshFreeCaseInfo().catch(()=>{});
   },[token]);
   useEffect(()=>{
-    const next=freeCaseInfo?.next_open_at;
-    if(!next){setFreeCaseRemainingMs(0);return;}
-    const update=()=>setFreeCaseRemainingMs(Math.max(0,Date.parse(next)-Date.now()));
-    update();
-    const id=window.setInterval(update,50);
-    return()=>window.clearInterval(id);
-  },[freeCaseInfo?.next_open_at]);
+    const deadline=Date.parse(freeCaseInfo?.next_open_at||"");
+    if(page!=="case-detail" || activeCase?.id!=="free-case" || !Number.isFinite(deadline)){
+      setFreeCaseRemainingMs(0);
+      return;
+    }
+    let timer:number;
+    const tick=()=>{
+      const remaining=Math.max(0,deadline-Date.now());
+      setFreeCaseRemainingMs(remaining);
+      if(remaining>0)timer=window.setTimeout(tick,Math.min(remaining,1000));
+    };
+    tick();
+    return ()=>window.clearTimeout(timer);
+  },[page,activeCase?.id,freeCaseInfo?.next_open_at]);
   useEffect(()=>{
     if(!freeCaseModalOpen || !token || sharePrepared || freeCaseInfo?.share_complete)return;
     let cancelled=false;
@@ -402,7 +407,7 @@ export default function App() {
   };
   const addOwned=(giftId:string,uid:string)=>{
     if(!/^\d+$/.test(uid))throw new Error("Сервер не вернул ID предмета в инвентаре");
-    setInventory(old=>[...old,{uid,giftId,acquiredAt:Date.now()}]);
+    setInventory(old=>old.some(item=>item.uid===uid)?old:[...old,{uid,giftId,acquiredAt:Date.now()}]);
     return uid;
   };
   const removeOwned=(uid:string)=>setInventory(old=>old.filter(x=>x.uid!==uid));
@@ -576,7 +581,7 @@ export default function App() {
   };
 
   async function sellInventory(uid:string) {
-    if(!token || !/^\d+$/.test(uid)){notify("Нет подтверждённой серверной сессии");return;}
+    if(!token || !/^\d+$/.test(uid)){notify("Открой бота заново в Telegram");return;}
     const owned=inventory.find(x=>x.uid===uid);
     const gift=owned?byId.get(owned.giftId):undefined;
     if(!owned||!gift)return;
@@ -596,7 +601,7 @@ export default function App() {
     setWithdrawOpen(true);
   };
   async function submitWithdrawal() {
-    if(!token){notify("Нет подтверждённой серверной сессии");return;}
+    if(!token){notify("Открой бота заново в Telegram");return;}
     const destination=withdrawDestination.trim();
     if(!destination){notify("Укажи адрес или Telegram для получения");return;}
     const amount=Math.max(1,Math.floor(Number(withdrawAmount)||0));
@@ -655,7 +660,7 @@ export default function App() {
 
   const shopItems=useMemo(()=>{
     return gifts.filter(g=>
-      g.name.toLowerCase().includes(search.toLowerCase()) &&
+      g.name.toLowerCase().includes(search.trim().toLowerCase()) &&
       (rarityFilter==="Все"||g.rarity===rarityFilter) &&
       (shopCategory==="Все"||g.rarity===shopCategory)
     ).sort((a,b)=>sort==="asc"?a.price_stars-b.price_stars:b.price_stars-a.price_stars);
@@ -841,7 +846,7 @@ export default function App() {
             <div className="deposit-copy-row"><span><small>Кошелёк для перевода</small><b>{gramWallet||"Пополнение пока недоступно"}</b></span><button disabled={!gramWallet} onClick={()=>copyText(gramWallet,"Адрес кошелька")}><Copy size={16}/></button></div>
             <div className="deposit-copy-row"><span><small>Уникальный комментарий (memo)</small><b>{gramMemo}</b></span><button onClick={()=>copyText(gramMemo,"Мемо-код")}><Copy size={16}/></button></div>
             <Button onClick={openGramTopup}><Wallet size={17}/> Открыть Tonkeeper</Button>
-            <p className="modal-hint">Tonkeeper откроется с подготовленными адресом, суммой и memo. Перед отправкой проверь данные. Автоматическая проверка входящего блокчейн-платежа и зачисление на баланс пока не подключены — перевод подтверждается администратором вручную.</p>
+            <p className="modal-hint">В Tonkeeper проверь адрес, сумму и комментарий (memo). Администратор проверит перевод и зачислит GRAM вручную.</p>
             {!gramWallet&&<p className="deposit-setup-warning">Этот способ пополнения пока не подключён. Выберите Stars или подарок.</p>}
           </div>}
           {topupMethod==="gift" && <div className="gift-deposit-flow">
@@ -877,7 +882,7 @@ export default function App() {
           <label>{withdrawType==="stars"?"TON-адрес или контакт для связи":"Telegram username получателя"}</label>
           <input className="amount-input" value={withdrawDestination} onChange={e=>setWithdrawDestination(e.target.value)} placeholder={withdrawType==="stars"?"UQ... или @username":"@username"}/>
           <Button onClick={submitWithdrawal}>Отправить заявку</Button>
-          <p className="modal-hint">Минимальные условия: 1 500 ⭐ или 2 NFT-подарка. После подачи появится запись с датой и текущим статусом. Отправка выполняется вручную после проверки; срок не гарантируется.</p><details className="withdraw-history"><summary>Мои заявки · {withdrawals.length}</summary>{withdrawals.length?withdrawals.map(w=><div className="account-withdrawal" key={w.id}><ArrowUpRight size={18}/><div className="account-withdrawal-copy"><b>{w.asset_type==="stars"?`${fmt(w.amount||0)} Stars`:w.gift_name||"NFT-подарки"}</b><time>{prettyDate(w.submitted_at)}</time></div><span className={`account-status status-${w.status}`}>{{pending:"Ожидает",processing:"В обработке",paid:"Выполнен",rejected:"Отклонён"}[w.status]||w.status}</span></div>):<p className="modal-hint">Заявок пока нет</p>}</details>
+          <p className="modal-hint">Минимум для вывода — 1 500 ⭐ или 2 NFT. Заявку проверяет администратор. Срок не фиксирован. Статус — в разделе «Мои заявки».</p><details className="withdraw-history"><summary>Мои заявки · {withdrawals.length}</summary>{withdrawals.length?withdrawals.map(w=><div className="account-withdrawal" key={w.id}><ArrowUpRight size={18}/><div className="account-withdrawal-copy"><b>{w.asset_type==="stars"?`${fmt(w.amount||0)} Stars`:w.gift_name||"NFT-подарки"}</b><time>{prettyDate(w.submitted_at)}</time></div><span className={`account-status status-${w.status}`}>{{pending:"Ожидает",processing:"В обработке",paid:"Выполнен",rejected:"Отклонён"}[w.status]||w.status}</span></div>):<p className="modal-hint">Заявок пока нет</p>}</details>
         </div>
       </Modal>}
     </AnimatePresence>
@@ -944,15 +949,15 @@ function MenuCrashIcon() {
 }
 function GamesHome({onOpen}:{onOpen:(p:Page)=>void;onToast:(s:string)=>void}) {
   const games=[
-    {id:"upgrade" as Page,title:"Апгрейд",desc:"Обмен с шансом на большее",icon:TrendingUp,theme:"upgrade"},
-    {id:"slots" as Page,title:"Слоты",desc:"Крутите NFT и ловите три совпадения",icon:Grid3X3,theme:"slots"},
-    {id:"mines" as Page,title:"Мины",desc:"Открывайте безопасные клетки",icon:Bomb,theme:"mines"},
+    {id:"upgrade" as Page,title:"Апгрейд",desc:"Обмен подарка на более дорогой",icon:TrendingUp,theme:"upgrade"},
+    {id:"slots" as Page,title:"Слоты",desc:"Три одинаковых символа дают подарок",icon:Grid3X3,theme:"slots"},
+    {id:"mines" as Page,title:"Мины",desc:"Открой клетку или забери выигрыш",icon:Bomb,theme:"mines"},
   ];
   return <div className="page-stack home-games">
     <div className="page-title home-heading"><h1>Игры</h1><span>CloudeGift</span></div>
     <button className="home-feature home-banner" onClick={()=>onOpen("cases")} aria-label="Кейсы — выбейте новый подарок для своей коллекции"><img src="/assets/banners/cases-collection.png" alt="Кейсы. Выбейте новый подарок для своей коллекции" fetchPriority="high"/></button>
     <button className="daily-case" onClick={()=>onOpen("free-case")}><span className="daily-case-icon"><img src="/assets/banners/free-case.png" alt=""/></span><span><b>Бесплатный кейс</b><small>Раз в 24 часа после заданий</small></span><ChevronRight size={19}/></button>
-    <div className="section-row home-section-heading"><h2>Другие игры</h2><span className="muted">Выберите режим</span></div>
+    <div className="section-row home-section-heading"><h2>Другие игры</h2></div>
     <div className="home-game-grid">
       {games.map(game=><button key={game.id} className={`home-game home-game-${game.theme}`} onClick={()=>onOpen(game.id)}><span className="home-game-icon"><game.icon size={27} strokeWidth={1.5}/></span><ArrowUpRight className="home-game-arrow" size={16}/><h3>{game.title}</h3><p>{game.desc}</p></button>)}
     </div>
@@ -1189,31 +1194,56 @@ function ShopScreen({items,search,setSearch,sort,setSort,rarity,setRarity,onGift
   const {gifts}=React.useContext(CatalogContext);
   const rarities=["Все","Обычный","Необычный","Редкий","Эпический","Легендарный","Мифический"];
   return <div className="shop-page">
-    <div className="page-title centered"><h1>Магазин подарков</h1><p>Подарки для вашей коллекции</p></div>
-    <div className="shop-controls"><div className="search-box"><Search size={17}/><input aria-label="Поиск подарков" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Найти подарок"/></div><button className="sort-button" onClick={()=>setSort(sort==="asc"?"desc":"asc")}>{sort==="asc"?"Сначала дешевле":"Сначала дороже"} <ArrowDownUp size={15}/></button></div>
+    <div className="page-title centered"><h1>Магазин подарков</h1></div>
+    <div className="shop-controls"><div className="search-box"><Search size={17}/><input aria-label="Поиск подарков" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Найти подарок"/>{search&&<button className="clear-search" type="button" aria-label="Очистить поиск" onClick={()=>setSearch("")}>×</button>}</div><button className="sort-button" onClick={()=>setSort(sort==="asc"?"desc":"asc")}>{sort==="asc"?"Сначала дешевле":"Сначала дороже"} <ArrowDownUp size={15}/></button></div>
     <div className="rarity-filters">{rarities.map(r=><button key={r} aria-pressed={rarity===r} className={rarity===r?"chosen":""} onClick={()=>setRarity(r)}>{r}</button>)}</div>
     <div className="shop-grid">{items.map(g=><button className="shop-item" key={g.id} onClick={()=>onGift(g)}>
       <div className="shop-image-wrap"><GiftImage gift={g}/></div>
       <div className="shop-price"><CurrencyIcon/>{fmt(g.price_stars)}</div>
       <div className="shop-name">{g.name}</div>
     </button>)}</div>
-    {items.length===0&&<div className="account-empty"><Search size={28}/><h3>Ничего не найдено</h3><p>Измените название или фильтр редкости.</p><button className="small-button" onClick={()=>{setSearch("");setRarity("Все");}}>Сбросить фильтры</button></div>}
-    <div className="catalog-count">{items.length} из {gifts.length} подарков · цены каталога на 25.11.2026</div>
+    {items.length===0&&<div className="account-empty"><Search size={28}/><h3>Ничего не найдено</h3><p>Попробуй другое название или сбрось фильтры.</p><button className="small-button" onClick={()=>{setSearch("");setRarity("Все");}}>Сбросить фильтры</button></div>}
+    <div className="catalog-count">{items.length} из {gifts.length} подарков</div>
   </div>;
 }
 
+function SeasonClock() {
+  const [now,setNow] = React.useState(Date.now);
+  React.useEffect(()=>{
+    const timer=window.setInterval(()=>setNow(Date.now()),1000);
+    return ()=>window.clearInterval(timer);
+  },[]);
+  const period=14*86400;
+  const seconds=period-((Math.floor(now/1000)-Date.UTC(2026,10,23)/1000)%period+period)%period;
+  const units=[Math.floor(seconds/86400),Math.floor(seconds/3600)%24,Math.floor(seconds/60)%60,seconds%60];
+  return <div className="leader-countdown">{["дни","часы","минуты","секунды"].map((unit,i)=><div key={unit}><b>{String(units[i]).padStart(2,"0")}</b><span>{unit}</span></div>)}</div>;
+}
 function LeadersScreen() {
+  const [expanded,setExpanded]=React.useState<number|null>(null);
+  const art=(i:number)=><img className="gift-image" src={topGifts[i].src} alt={topGifts[i].name} loading="lazy"/>;
+  const photo=tgUser()?.photo_url;
   return <div className="page-stack leaderboard-screen">
     <section className="leader-hero">
-      <div className="leader-empty-icon"><Trophy size={34}/></div>
-      <h1>Лидеры</h1>
-      <p>Здесь появится рейтинг по подтверждённой игровой статистике.</p>
+      <div className="leader-hero-gifts">{heroGifts.map(i=><div className="leader-hero-gift" key={i}>{art(i)}</div>)}</div>
+      <h1>Лидеры</h1><p>До конца двухнедельного сезона</p>
+      <SeasonClock/><small className="season-note">Демонстрационный рейтинг</small>
     </section>
-    <div className="leader-empty-state">
-      <Trophy size={25}/>
-      <b>Пока нет данных рейтинга</b>
-      <span>В таблицу попадут только реальные участники и результаты из базы приложения.</span>
-    </div>
+    <section className="leader-bonus"><h2>Дополнительные призы</h2><p>Примеры призов для участников топ-100</p>
+      <div className="leader-bonus-grid">{bonusGifts.map(([i,n])=><div className="leader-bonus-item" key={i}><div className="leader-bonus-image">{art(i)}</div><b>{n}</b><span>{topGifts[i].name}</span></div>)}</div>
+    </section>
+    <div className="leader-you"><span className="leader-you-rank">—</span><div className="leader-avatar"><span>В</span>{photo&&<img src={photo} alt=""/>}</div><div className="leader-usercopy"><b>Вы</b><small>В деморейтинге без места</small></div><small>—</small></div>
+    <div className="leader-list-heading"><b>Таблица лидеров</b><span>{seasonNames.length} участников</span></div>
+    <div className="leader-list">{seasonNames.map((name,i)=>{
+      const giftIndex=[0,5,14,1,3,7,4,2,9,6,8,10][i%12];
+      const gift=seasonCatalog[giftIndex];
+      const total=300000-Math.round(i*(2040+i*6));
+      return <div key={name}><button type="button" className="leader-row season-row" aria-expanded={expanded===i} onClick={()=>setExpanded(expanded===i?null:i)}>
+        <span className="leader-rank">{i+1}</span><span className="leader-avatar"><img loading="lazy" src={'/assets/season-avatars/'+(i+1)+'.webp'} alt=""/></span>
+        <span className="leader-usercopy"><b>{name}</b><strong><CurrencyIcon/>{fmt(total)}</strong></span>
+        <span className="leader-won-gift"><img loading="lazy" className="gift-image" src={gift.src} alt={gift.name}/></span></button>
+        {expanded===i&&<div className="season-detail"><b>{gift.name}</b><span>Выигрыши за сезон · {fmt(total)} ⭐</span><span>Состояние · {fmt(total)} ⭐</span></div>}
+      </div>;
+    })}</div>
   </div>;
 }
 
@@ -1251,9 +1281,9 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
   useEffect(()=>{if(initialUid){setSourceUid(initialUid);setTargetId("");}},[initialUid]);
   const source=inventory.find(x=>x.uid===sourceUid);
   const sourceGift=source?byId.get(source.giftId):undefined;
-  const targets=gifts.filter(g=>!sourceGift||(g.id!==sourceGift.id&&g.price_stars>=sourceGift.price_stars)).sort((a,b)=>a.price_stars-b.price_stars);
+  const targets=gifts.filter(g=>sourceGift&&sourceGift.price_stars>0&&g.price_stars*3>=sourceGift.price_stars*4).sort((a,b)=>a.price_stars-b.price_stars);
   const target=targets.find(g=>g.id===targetId);
-  const chance=sourceGift&&target?Math.min(95,sourceGift.price_stars/target.price_stars*100):0;
+  const chance=sourceGift&&target?Math.floor(sourceGift.price_stars*10000/target.price_stars)/100:0;
   const quickTarget=(mult:number)=>{
     if(!sourceGift)return;
     const next=targets.find(g=>g.price_stars>=sourceGift.price_stars*mult);
@@ -1267,7 +1297,7 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
       let success:boolean;
       let finalChance=chance;
       let newInventoryId:string|undefined;
-      if(!token || !/^\d+$/.test(source.uid))throw new Error("Нет подтверждённой серверной сессии или предмета в инвентаре");
+      if(!token || !/^\d+$/.test(source.uid))throw new Error("Открой бота заново и выбери подарок из инвентаря");
       const result:any=await api("/api/upgrades",{inventory_id:Number(source.uid),target_gift_id:target.id});
       success=!!result.success;
       finalChance=result.chance;
@@ -1275,7 +1305,15 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
       setDisplayChance(finalChance);
       const greenDegrees=Math.max(0,Math.min(360,finalChance*3.6));
       const stopDegrees=success?greenDegrees/2:greenDegrees+(360-greenDegrees)/2;
-      const complete=new Promise<void>(resolve=>{animationDone.current=resolve;});
+      const complete=new Promise<void>(resolve=>{
+        const finish=()=>{
+          window.clearTimeout(timer);
+          animationDone.current=null;
+          resolve();
+        };
+        const timer=window.setTimeout(finish,reduced?0:4500);
+        animationDone.current=finish;
+      });
       setWheelRotation(current=>current+360*6+((stopDegrees-(current%360)+360)%360));
       await complete;
       setSettled(success?"success":"failure");
@@ -1294,7 +1332,7 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
   const shownChance=displayChance??chance;
   const chanceLabel=shownChance>0&&shownChance<.01?"< 0,01":Number(shownChance.toFixed(2)).toLocaleString("ru-RU");
   return <div className="page-stack upgrade-page">
-    <div className="page-title"><h1>Апгрейдер</h1><p>Выбери свой подарок и цель из каталога Telegram Gifts</p></div>
+    <div className="page-title"><h1>Апгрейдер</h1><p>Максимальный шанс — 75%. При неудаче исходный подарок сгорает.</p></div>
     <div className={`precision-wheel ${spinning?"is-spinning":""} ${settled?`is-${settled}`:""}`} aria-label={`Шанс улучшения ${chanceLabel}%`}>
       <svg className="precision-dial" viewBox="0 0 300 300" aria-hidden="true">
         <circle cx="150" cy="150" r="145" fill="none" stroke="#ffffff08"/>
@@ -1313,13 +1351,13 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
         {sourceGift?<><GiftImage gift={sourceGift}/><b>{sourceGift.name}</b><StarPrice value={sourceGift.price_stars}/></>:<div className="pick-empty"><Plus size={22}/><b>Выбрать</b></div>}
       </button>
       <ArrowRight className="pick-arrow"/>
-      <button className="pick-card pick-card-button" disabled={spinning} onClick={()=>setPicker("target")}>
+      <button className="pick-card pick-card-button" disabled={spinning||!sourceGift} onClick={()=>setPicker("target")}>
         <span>Хочу получить</span>
         {target?<><GiftImage gift={target}/><b>{target.name}</b><StarPrice value={target.price_stars}/></>:<div className="pick-empty"><Plus size={22}/><b>Выбрать цель</b></div>}
       </button>
     </div>
-    <div className="upgrade-quick"><span>Быстрый выбор цели</span><div>{[2,3,4,10].map(x=><button key={x} disabled={!sourceGift||spinning} onClick={()=>quickTarget(x)}>x{x}</button>)}</div></div>
-    <Button disabled={spinning||!sourceGift||!target} onClick={run}>{spinning?"Стрелка вращается…":"Улучшить подарок"}</Button>
+    <div className="upgrade-quick"><span>Быстрый выбор цели</span><div>{[2,3,4,10].map(x=><button key={x} disabled={spinning||!sourceGift||!targets.some(g=>g.price_stars>=sourceGift.price_stars*x)} onClick={()=>quickTarget(x)}>x{x}</button>)}</div></div>
+    <Button disabled={spinning||!sourceGift||!target} onClick={run}>{spinning?"Идёт апгрейд…":"Улучшить подарок"}</Button>
     {!inventory.length&&<div className="empty-state"><Gift size={28}/><b>Инвентарь пуст</b><span>Сначала открой кейс или получи подарок в магазине</span></div>}
     <AnimatePresence>
       {picker && <Modal onClose={()=>setPicker(null)}>
@@ -1335,6 +1373,7 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
                 <GiftImage gift={gift}/><b>{gift.name}</b><StarPrice value={gift.price_stars}/>
               </button>)}
           </div>
+          {picker==="target"&&!targets.length&&<div className="empty-state">Для этого подарка в каталоге нет цели с шансом до 75%. Выбери другой исходный подарок.</div>}
           {picker==="source"&&!inventory.length&&<div className="empty-state">В инвентаре пока нет подарков</div>}
         </div>
       </Modal>}
@@ -1542,7 +1581,7 @@ function MinesScreen({balance,setBalance,token,onToast}:{balance:number;setBalan
   },[token]);
   const safe=opened.length;
   const start=async()=>{
-    if(!token){onToast("Нет подтверждённой серверной сессии");return;}
+    if(!token){onToast("Открой бота заново в Telegram");return;}
     if(bet<25||bet>balance){onToast("Ставка минимум 25 ⭐ и не больше баланса");return;}
     try{
       const res:any=await api("/api/mines/start",{bet,grid_size:size,mine_count:mineCount});

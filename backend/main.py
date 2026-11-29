@@ -761,8 +761,10 @@ def upgrade(body: UpgradeBody, user=Depends(current_user)):
           WHERE i.id=? AND i.tg_id=? AND i.status='owned'""",(body.inventory_id,user["tg_id"])).fetchone()
         target=con.execute("SELECT * FROM gifts WHERE id=?",(body.target_gift_id,)).fetchone()
         if not source or not target: raise HTTPException(404,"Предмет не найден")
-        if target["price_stars"]<source["price_stars"]: raise HTTPException(400,"Цель не может быть дешевле исходного подарка")
-        chance_bp=min(9500,int(source["price_stars"]/target["price_stars"]*10000))
+        stake, price = source["price_stars"], target["price_stars"]
+        if stake <= 0 or price <= 0 or stake * 4 > price * 3:
+            raise HTTPException(400,"Выберите цель с шансом до 75% включительно")
+        chance_bp = stake * 10000 // price
         roll=secrets.randbelow(10000); success=roll<chance_bp
         new_inventory_id=None
         if success:
