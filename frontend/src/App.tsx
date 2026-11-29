@@ -38,7 +38,7 @@ type CrashState = {
 type OwnedGift = { uid: string; giftId: string; acquiredAt: number };
 type Page = "games"|"leaders"|"shop"|"profile"|"cases"|"case-detail"|"free-case"|"upgrade"|"slots"|"crash"|"mines"|"admin";
 type PaymentMethod = "gram"|"stars"|"gift";
-const UI_BUILD = "20261129-deploy-14-2";
+const UI_BUILD = "20261129-deploy-14-3";
 const NAV_PAGES: Page[] = ["games","leaders","shop","profile","cases"];
 // Store only navigation preferences, never balances, inventory, credentials or payment results.
 function readUiSession():{page:Page;method:PaymentMethod;topup:boolean} {
@@ -98,7 +98,7 @@ const openExternalUrl=(url:string)=>{
   else window.open(url,"_blank","noopener,noreferrer");
 };
 type DepositHistory = {tx_hash:string;amount_nano:string;stars:number;status:string;tx_time:number};
-type DepositInfo = {wallet_address:string;memo:string;stars_per_gram:number|null;enabled:boolean;ready:boolean;asset:string;history:DepositHistory[]};
+type DepositInfo = {wallet_address:string;memo:string;stars_per_gram:number|null;enabled:boolean;ready:boolean;status?:string;asset:string;history:DepositHistory[]};
 type DepositEvent = {id:number;type:string;amount:number;created_at:string};
 type Notice = {id:number;title:string;detail:string;kind:"success"|"error"|"info"|"payment"|"gift"};
 function AnimatedBalance({value}:{value:number}) {
@@ -268,26 +268,73 @@ function Modal({children,onClose,title="CloudeGift",className=""}:{children:Reac
   </motion.div>;
 }
 
-// Ask Telegram for fullscreen once per document. Do not force it again if the user exits.
+// Ask after Telegram has rendered its initial viewport; retry once if ignored.
+// Once fullscreen has been entered, never force it again after a user's exit.
 let cloudeViewportStarted = false;
 function initCloudeViewport(tg: TelegramWebApp | undefined) {
     if (!tg || cloudeViewportStarted) return;
     cloudeViewportStarted = true;
-    const sync = () => document.documentElement.classList.toggle("cloude-fullscreen", tg.isFullscreen === true);
+    const root = document.documentElement;
+    let entered = tg.isFullscreen === true;
+    let unsupported = false;
+    let attempts = 0;
+    let lastAttempt = 0;
+    const sync = () => {
+        if (tg.isFullscreen === true) entered = true;
+        root.classList.toggle("cloude-fullscreen", tg.isFullscreen === true);
+        root.classList.toggle("cloude-fullscreen-capable", !unsupported && capable);
+    };
     const expand = () => { try { tg.expand(); } catch (_) {} };
+    const capable = !!tg.initData && typeof tg.requestFullscreen === "function" && (!tg.isVersionAtLeast || tg.isVersionAtLeast("8.0"));
+    const request = () => {
+        if (!capable || unsupported || entered || tg.isFullscreen || attempts >= 2 || (attempts && Date.now() - lastAttempt < 850)) return;
+        attempts++; lastAttempt = Date.now();
+        try { tg.requestFullscreen?.(); } catch (_) { expand(); }
+        sync();
+    };
     try { tg.ready(); } catch (_) {}
     expand();
     sync();
-    try {
-        if (typeof tg.setHeaderColor === "function" && (!tg.isVersionAtLeast || tg.isVersionAtLeast("6.1"))) tg.setHeaderColor("#101113");
-    } catch (_) {}
-    if (!tg.initData || typeof tg.requestFullscreen !== "function" || (tg.isVersionAtLeast && !tg.isVersionAtLeast("8.0"))) return;
-    try {
-        tg.onEvent?.("fullscreenChanged", sync);
-        tg.onEvent?.("fullscreenFailed", () => { sync(); if (!tg.isFullscreen) expand(); });
-        if (!tg.isFullscreen) tg.requestFullscreen();
+    try { tg.setHeaderColor?.("#101113"); } catch (_) {}
+    if (!capable) return;
+    tg.onEvent?.("fullscreenChanged", sync);
+    tg.onEvent?.("fullscreenFailed", (event?: {error?: string}) => {
+        if (event?.error === "UNSUPPORTED") unsupported = true;
+        if (event?.error === "ALREADY_FULLSCREEN") entered = true;
         sync();
-    } catch (_) { sync(); if (!tg.isFullscreen) expand(); }
+        if (!tg.isFullscreen) expand();
+    });
+    // A stable viewport event can arrive before the first timer.
+    tg.onEvent?.("viewportChanged", (event?: {isStateStable?: boolean}) => {
+        if (event?.isStateStable && !attempts) window.setTimeout(request, 180);
+    });
+    window.setTimeout(request, 650);
+    window.setTimeout(request, 2400);
+}
+function requestCloudeFullscreen() {
+    const tg = window.Telegram?.WebApp;
+    if (!tg) return;
+    try { tg.expand(); } catch (_) {}
+    try { if (!tg.isFullscreen) tg.requestFullscreen?.(); } catch (_) {}
+}
+
+function tonDepositStatus(info: DepositInfo|null, failed: boolean, ready: boolean, admin: boolean) {
+    if(failed)return "Не удалось связаться с сервером. Повторяем…";
+    if(!info)return "Проверяем подключение…";
+    if(ready)return "Автоматическое зачисление";
+    if(!admin)return info.enabled?"Проверка сети TON временно недоступна":"Пополнение TON временно недоступно";
+    switch(info.status){
+      case "disabled": return "TON выключен: GRAM_DEPOSITS_ENABLED=1";
+      case "invalid_rate": return "Задайте курс GRAM_STARS_PER_GRAM";
+      case "invalid_wallet": return "Проверьте GRAM_WALLET_ADDRESS";
+      case "connecting": return "Подключаемся к TON Center…";
+      case "indexer_auth": return "TON Center: проверьте API-ключ";
+      case "indexer_rate_limit": return "TON Center: лимит запросов, повторяем…";
+      case "indexer_network": return "TON Center: нет связи, повторяем…";
+      case "indexer_http": return "TON Center: ошибка HTTP, повторяем…";
+      case "indexer_response": return "TON Center: проверка ответа не прошла";
+      default: return info.enabled?"Проверка сети временно недоступна":"Пополнение TON не настроено";
+    }
 }
 
 export default function App() {
@@ -862,6 +909,7 @@ export default function App() {
           <button type="button" onClick={()=>go("upgrade")}><TrendingUp size={22} strokeWidth={2}/><span>Апгрейд</span></button>
           <button type="button" onClick={openNews}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4 20-7Z"/><path d="M22 2 11 13"/></svg><span>Новости</span></button>
           <button type="button" className={page==="profile"?"active":""} aria-current={page==="profile"?"page":undefined} onClick={()=>goRoot("profile")}><UserCircle size={23} strokeWidth={2}/><span>Профиль</span></button>
+          <button type="button" className="nav-fullscreen-action" onClick={()=>{requestCloudeFullscreen();setMenuOpen(false);}}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg><span>На весь экран</span></button>
         </motion.nav>}</AnimatePresence>
         <nav className="bottom-nav nav-v9-main" aria-label="Основная навигация">
           {nav.map(n=><button type="button" key={n.id} aria-current={page===n.id?"page":undefined} className={`${page===n.id?"active":""}${n.id==="leaders"?" nav-v9-center":""}`} onClick={()=>goRoot(n.id)}>
@@ -974,7 +1022,7 @@ export default function App() {
             <p className="modal-hint">Оплата проходит через официальный счёт Telegram Stars.</p>
           </>}
           {topupMethod==="gram" && <div className="gram-deposit-flow">
-            <div className={`deposit-status ${gramReady?"is-ready":""}`}><span className="deposit-status-dot"/>{gramFailed?"Не удалось проверить подключение":!gramInfo?"Проверяем подключение…":gramReady?"Автоматическое зачисление":gramInfo.enabled?"Проверка сети временно недоступна":"Пополнение TON пока не настроено"}</div>
+            <div className={`deposit-status ${gramReady?"is-ready":""}`}><span className="deposit-status-dot"/>{tonDepositStatus(gramInfo,gramFailed,gramReady,adminAllowed)}</div>
             <label htmlFor="ton-amount">Сумма перевода · TON</label>
             <div className="topup-amount-display editable-amount"><input id="ton-amount" inputMode="decimal" type="text" maxLength={18} value={gramAmount} onChange={e=>setGramAmount(e.target.value)} placeholder="0.00"/><CurrencyIcon kind="gram"/></div>
             <div className="quick-amounts">{[1,5,10,100].map(x=><button type="button" className={gramAmount===String(x)?"chosen":""} key={x} onClick={()=>setGramAmount(String(x))}>{x} TON</button>)}</div>

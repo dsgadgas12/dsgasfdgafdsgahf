@@ -23,7 +23,7 @@ interface TelegramWebApp {
   isFullscreen?: boolean;
   requestFullscreen?(): void;
   setHeaderColor?(color: string): void;
-  onEvent?(event: string, handler: () => void): void;
+  onEvent?(event: string, handler: (event?: any) => void): void;
   openTelegramLink?(url: string): void;
   openLink?(url: string): void;
   openInvoice?(url: string, callback?: (status: string) => void): void;

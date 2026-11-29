@@ -1001,3 +1001,8 @@ html.cloude-fullscreen .modal-backdrop { padding-top: calc(12px + var(--cloude-s
 html.cloude-fullscreen .app-overlays .player-stats-backdrop { padding-top: calc(12px + var(--cloude-safe-top)); padding-bottom: calc(14px + var(--cloude-safe-bottom)); padding-left: calc(14px + var(--cloude-safe-side)); padding-right: calc(14px + var(--cloude-safe-side)); }
 html.cloude-fullscreen .modal-card { max-height: calc(100dvh - var(--cloude-safe-top) - var(--cloude-safe-bottom) - 28px); }
 html.cloude-fullscreen .action-notice { width: min(460px, calc(100% - 24px - var(--cloude-safe-side) - var(--cloude-safe-side))); }
+
+/* Fullscreen fallback is visible only while Telegram supports fullscreen and it is not active. */
+.nav-v9-extra .nav-fullscreen-action {display:none;}
+html.cloude-fullscreen-capable:not(.cloude-fullscreen) .nav-v9-extra {grid-template-columns:repeat(4,minmax(0,1fr));}
+html.cloude-fullscreen-capable:not(.cloude-fullscreen) .nav-v9-extra .nav-fullscreen-action {display:flex;font-size:10px;}

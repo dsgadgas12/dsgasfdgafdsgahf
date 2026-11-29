@@ -21,6 +21,11 @@ MAX_SAFE = 9_007_199_254_740_991
 API_URL = "https://toncenter.com/api/v3/transactions"
 
 
+def deposit_env(legacy, alias, default=''):
+    # Existing deployments take precedence, including an explicit "0" flag.
+    return (os.getenv(legacy, '').strip() or os.getenv(alias, '').strip() or default)
+
+
 def raw_address(value):
     """Normalize mainnet raw/user-friendly TON addresses; reject bad CRC/testnet."""
     if not isinstance(value, str):
@@ -94,12 +99,15 @@ class GramDeposits:
         self.address = wallet_address
         self.wallet = raw_address(wallet_address)
         try:
-            self.rate = int(os.getenv('GRAM_STARS_PER_GRAM', '0') or '0')
+            self.rate = int(deposit_env('GRAM_STARS_PER_GRAM', 'TON_STARS_PER_TON', '0'))
         except ValueError:
             self.rate = 0
-        self.enabled = os.getenv('GRAM_DEPOSITS_ENABLED', '0').strip() == '1' and bool(self.wallet) and 1 <= self.rate <= 1_000_000
+        requested = deposit_env('GRAM_DEPOSITS_ENABLED', 'TON_DEPOSITS_ENABLED', '0').lower() in ('1', 'true', 'yes', 'on')
+        self.config_status = ('disabled' if not requested else 'invalid_wallet' if not self.wallet else 'invalid_rate' if not 1 <= self.rate <= 1_000_000 else 'configured')
+        self.enabled = self.config_status == 'configured'
         self.key = os.getenv('TONCENTER_API_KEY', '').strip()
         self.last_ok = 0.0
+        self.last_error = ""
         self.task = None
 
     def init_db(self):
@@ -124,7 +132,14 @@ class GramDeposits:
             ''')
 
     def ready(self):
-        return self.enabled and time.monotonic() - self.last_ok < 150 and self.last_ok > 0
+        return self.enabled and not self.last_error and time.monotonic() - self.last_ok < 150 and self.last_ok > 0
+
+    def status(self):
+        if not self.enabled:
+            return self.config_status
+        if self.ready():
+            return 'ready'
+        return self.last_error or ('indexer_stale' if self.last_ok else 'connecting')
 
     def info(self, tg_id):
         with self.connect() as con:
@@ -139,7 +154,7 @@ class GramDeposits:
             history = con.execute('SELECT tx_hash,amount_nano,stars,status,tx_time FROM gram_deposits WHERE tg_id=? ORDER BY tx_time DESC,tx_hash DESC LIMIT 10', (tg_id,)).fetchall()
         return {'wallet_address': self.address if self.wallet else '', 'memo': row['memo'] if row else '',
                 'stars_per_gram': self.rate if self.enabled else None, 'enabled': bool(self.enabled),
-                'ready': bool(self.ready()), 'asset': 'native', 'history': [dict(x) for x in history]}
+                'ready': bool(self.ready()), 'status': self.status(), 'asset': 'native', 'history': [dict(x) for x in history]}
 
     def credit(self, tx):
         payment = parse_transfer(tx, self.wallet)
@@ -214,6 +229,7 @@ class GramDeposits:
             with self.connect() as con:
                 con.execute('INSERT INTO gram_scan_state(wallet,scanned_until) VALUES(?,?) ON CONFLICT(wallet) DO UPDATE SET scanned_until=MAX(scanned_until,excluded.scanned_until)', (self.wallet,end))
         self.last_ok = time.monotonic()
+        self.last_error = ""
 
     async def run(self):
         headers = {'X-API-Key': self.key} if self.key else {}
@@ -223,11 +239,20 @@ class GramDeposits:
                     await self.scan(client)
                 except asyncio.CancelledError:
                     raise
+                except httpx.HTTPStatusError as exc:
+                    code = exc.response.status_code
+                    self.last_error = ('indexer_rate_limit' if code == 429 else 'indexer_auth' if code in (401, 403) else 'indexer_http')
+                    log.warning('Native TON scan failed: HTTP %s (%s)', code, self.last_error)
+                except httpx.RequestError as exc:
+                    self.last_error = 'indexer_network'
+                    log.warning('Native TON scan failed: %s', type(exc).__name__)
                 except Exception as exc:
-                    log.warning('Native deposit scan failed: %s', type(exc).__name__)
-                await asyncio.sleep(20)
+                    self.last_error = 'indexer_response'
+                    log.warning('Native TON scan failed: %s', type(exc).__name__)
+                await asyncio.sleep(30 if self.last_error == 'indexer_rate_limit' else 20)
 
     def start(self):
+        log.info('Native TON configuration: %s; API key configured=%s', self.config_status, bool(self.key))
         if self.enabled and not self.task:
             self.task = asyncio.create_task(self.run(), name='gram-deposits')
 

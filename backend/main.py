@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
-from backend.gram_deposits import GramDeposits
+from backend.gram_deposits import GramDeposits, deposit_env
 
 BASE = Path(__file__).resolve().parent
 PROJECT = BASE.parent
@@ -24,7 +24,7 @@ if not JWT_SECRET or JWT_SECRET == "CHANGE_ME_BEFORE_DEPLOYMENT":
     JWT_SECRET = hmac.new(b"CloudeGift JWT v1", BOT_TOKEN.encode(), hashlib.sha256).hexdigest() if BOT_TOKEN else secrets.token_hex(32)
 WEBAPP_URL = os.getenv("WEBAPP_URL", "https://example.com")
 BOT_USERNAME = os.getenv("BOT_USERNAME", "").strip().lstrip("@")
-GRAM_WALLET_ADDRESS = (os.getenv("GRAM_WALLET_ADDRESS") or "UQD2v-fRnsSr8Jov3dp4hRa7vxZbtJVqJaZKrw0EhpEgo0Os").strip()
+GRAM_WALLET_ADDRESS = deposit_env("GRAM_WALLET_ADDRESS", "TON_WALLET_ADDRESS", "UQD2v-fRnsSr8Jov3dp4hRa7vxZbtJVqJaZKrw0EhpEgo0Os")
 FREE_CASE_CHANNEL = (os.getenv("FREE_CASE_CHANNEL") or "@CloudeCaseNews").strip()
 FREE_CASE_CHANNEL_URL = (os.getenv("FREE_CASE_CHANNEL_URL") or "https://t.me/CloudeCaseNews").strip()
 FREE_CASE_COOLDOWN = timedelta(hours=24)
@@ -33,7 +33,7 @@ ADMIN_IDS = {x.strip() for x in os.getenv("ADMIN_TG_IDS", "").split(",") if x.st
 GIFTS_FILE = BASE / "catalog" / "gifts.json"
 CASES_FILE = BASE / "catalog" / "cases.json"
 
-APP_BUILD = "20261129-deploy-10-1"
+APP_BUILD = "20261129-deploy-14-3"
 
 app = FastAPI(title="CloudeGift API", version="0.1.0")
 app.add_middleware(

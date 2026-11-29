@@ -11,6 +11,7 @@ from aiogram.client.default import DefaultBotProperties
 load_dotenv()
 TOKEN=os.getenv("BOT_TOKEN","")
 WEBAPP_URL=os.getenv("WEBAPP_URL","")
+FULLSCREEN_MAIN_APP=os.getenv("FULLSCREEN_MAIN_APP", "0").strip()=="1"
 ADMIN_IDS={int(x.strip()) for x in os.getenv("ADMIN_TG_IDS","").split(",") if x.strip()}
 if not TOKEN:
     raise RuntimeError("Укажи BOT_TOKEN в .env")
@@ -35,9 +36,13 @@ async def start(message:Message, command:CommandObject):
         params=[(k,v) for k,v in params if k!="startapp"]
         params.append(("startapp",payload))
     url=urlunsplit(parts._replace(query=urlencode(params)))
-    keyboard=InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="☁️ Открыть CloudeGift",web_app=WebAppInfo(url=url))
-    ]])
+    buttons = [[InlineKeyboardButton(text="☁️ Открыть Cloude Case",web_app=WebAppInfo(url=url))]]
+    if FULLSCREEN_MAIN_APP:
+        me = await bot.get_me()
+        if me.username:
+            query = urlencode({"startapp": payload, "mode": "fullscreen"})
+            buttons.insert(0,[InlineKeyboardButton(text="На весь экран",url=f"https://t.me/{me.username}?{query}")])
+    keyboard=InlineKeyboardMarkup(inline_keyboard=buttons)
     await message.answer(
         "☁️ <b>Добро пожаловать в CloudeGift!</b>\n\n"
         "Открывай кейсы, собирай Telegram Gifts и пробуй игровые режимы.\n"
