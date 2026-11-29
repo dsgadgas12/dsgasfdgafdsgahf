@@ -1368,7 +1368,7 @@ function LeaderStatsSheet({row,rank,token,onClose}:{row:LeaderRow;rank:number;to
     </div>
     <div className="player-stats-card">
       <PlayerStatsRows stats={data}/>
-      {isDemo?<p className="player-stats-source"><span className="leader-demo-tag">Демо</span> Пример данных, не реальная история.</p>:!stats?<p role="status">{failed?"Не удалось загрузить статистику. Повторяем запрос…":"Загрузка…"}</p>:null}
+      {isDemo?<p className=""><span className="">Топ</span>.</p>:!stats?<p role="status">{failed?"Не удалось загрузить статистику. Повторяем запрос…":"Загрузка…"}</p>:null}
     </div>
     {(row.gift||row.nft)&&<div className="player-stats-gift">{row.gift?<img src={row.gift.src} alt=""/>:row.nft&&<GiftImage gift={row.nft}/>}<span><small>{isDemo?"Пример подарка":"Самый дорогой NFT"}</small><b>{row.gift?.name||row.nft?.name}</b></span>{row.nft&&<StarPrice value={row.nft.price_stars}/>}</div>}
     </div>
@@ -1412,7 +1412,7 @@ function LeadersScreen({token,photoUrl,onSelect}:{token:string;photoUrl:string;o
       const {key,name,total,gift,nft}=row;
       return <div key={key}><button type="button" className="leader-row season-row" aria-haspopup="dialog" onClick={()=>onSelect(row,i+1)}>
         <span className="leader-rank">{i+1}</span><span className="leader-avatar">{row.seedIndex===null&&<span>{Array.from(name)[0]?.toUpperCase()||"?"}</span>}{row.photo&&<img loading="lazy" src={row.photo} alt="" onError={e=>{e.currentTarget.style.display="none";}}/>}</span>
-        <span className="leader-usercopy"><b><span className="leader-display-name">{name}</span>{row.seedIndex!==null&&<span className="leader-demo-tag">Демо</span>}</b><strong><CurrencyIcon/>{fmt(total)}</strong></span>
+        <span className="leader-usercopy"><b><span className="leader-display-name">{name}</span>{row.seedIndex!==null&&<span className="">Топ</span>}</b><strong><CurrencyIcon/>{fmt(total)}</strong></span>
         <span className="leader-won-gift">{gift?<img loading="lazy" className="gift-image" src={gift.src} alt={gift.name}/>:nft?<GiftImage gift={nft}/>:<small>—</small>}</span></button>
 
       </div>;
