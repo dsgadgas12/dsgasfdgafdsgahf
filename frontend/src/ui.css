@@ -533,20 +533,8 @@ button:focus-visible,input:focus-visible,select:focus-visible {outline:2px solid
 .bottom-nav button.active {color:#b9d5ff;}
 .bottom-nav button.active>svg {fill:none;}
 .nav-active-pill {background:#ffffff11;border:1px solid #ffffff0a;inset:1px;border-radius:999px;}
-/* Home: original collectible artwork, editable text, no decorative stock imagery. */
+/* Home: original V3 banner artwork; V4 navigation and game controls retained. */
 .home-heading {margin:0 0 2px;}
-.home-feature.ios-feature {display:flex;min-height:180px;padding:22px 20px;position:relative;overflow:hidden;border-radius:26px;background:#232932;border:1px solid #ffffff13;isolation:isolate;text-align:left;}
-.ios-feature .home-feature-copy {max-width:57%;gap:6px;}
-.ios-feature .home-feature-copy>small {font-size:11px;color:#bac2ce;font-weight:550;}
-.ios-feature .home-feature-copy>strong {font-size:40px;font-weight:650;line-height:1;letter-spacing:-.055em;}
-.ios-feature .home-feature-copy>span:not([class]) {font-size:12px;color:#b9c3cf;}
-.ios-feature .home-feature-cta {margin-top:14px;border:1px solid #ffffff14;background:#ffffff0b;border-radius:999px;min-height:36px;padding:0 12px;gap:5px;font-size:12px;}
-.ios-feature .menu-case-icon {width:158px;height:160px;right:5px;bottom:9px;transform:rotate(-5deg);}
-.ios-feature .menu-case-cat {width:121px;height:121px;left:8px;top:0;}
-.ios-feature .menu-case-peach {width:85px;height:85px;left:68px;right:auto;top:70px;bottom:auto;z-index:3;}
-.daily-case {background:#1b1d21;border:1px solid #ffffff0b;border-radius:20px;padding:13px 15px;min-height:76px;}
-.daily-case-icon {background:#ffffff09;width:47px;height:47px;border-radius:14px;}
-.daily-case b {font-size:14px;font-weight:620;}.daily-case small {font-size:11px;color:#a0a4ad;}
 .home-game-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
 .home-game {min-height:128px;border-radius:22px;padding:16px;background:#1c1e22;border:1px solid #ffffff09;}
 .home-game:last-child:nth-child(odd) {grid-column:1/-1;min-height:104px;}
@@ -568,7 +556,7 @@ button:focus-visible,input:focus-visible,select:focus-visible {outline:2px solid
 .shop-grid {gap:9px;}.shop-item {background:#1c1e22;border:1px solid #ffffff0c;border-radius:18px;padding:9px 7px 10px;gap:5px;min-width:0;}
 .shop-image-wrap {height:clamp(75px,24vw,124px);}.shop-image-wrap .gift-image {filter:drop-shadow(0 5px 5px #0003);}
 .shop-name {font-size:10px;color:#c1c5cb;}.shop-price {font-size:12px;font-variant-numeric:tabular-nums;}
-.case-card,.case-open-footer,.case-idle-window,.bet-panel,.slots-controls,.slots-machine,.precision-center,.upgrade-picker,.admin-card {border-radius:var(--surface-radius);border-color:#ffffff12;box-shadow:none;}
+.case-open-footer,.case-idle-window,.bet-panel,.slots-controls,.slots-machine,.precision-center,.upgrade-picker,.admin-card {border-radius:var(--surface-radius);border-color:#ffffff12;box-shadow:none;}
 .bet-panel,.slots-controls,.case-open-footer {background:var(--panel);}
 .case-count-selector,.segmented,.payment-tabs {background:#121316;border:1px solid #ffffff0a;border-radius:15px;padding:4px;}
 .case-count-selector button.active,.segmented button.active,.payment-tabs button.selected {background:#353940;color:#f5f6f7;box-shadow:0 1px 5px #0004;border-radius:11px;}
@@ -626,8 +614,6 @@ button:focus-visible,input:focus-visible,select:focus-visible {outline:2px solid
   .topbar,.is-profile .topbar {padding-inline:13px;height:65px;}
   .topbar .brand-logo {width:133px;}
   .main-content,.is-profile .main-content,.global-live-wrap {padding-inline:13px;}
-  .home-feature.ios-feature {padding:18px 15px;min-height:168px;}
-  .ios-feature .menu-case-icon {right:-10px;transform:scale(.85) rotate(-5deg);}
   .home-game {padding:13px;}.shop-controls {flex-wrap:wrap;}.shop-controls .search-box {min-width:160px;}
   .shop-grid {gap:6px;}.shop-name {font-size:9px;}
 }
@@ -640,12 +626,76 @@ button:focus-visible,input:focus-visible,select:focus-visible {outline:2px solid
 .topup-amount-display.editable-amount {min-height:64px;border:1px solid #ffffff0f;border-radius:17px;background:#16181b;padding:7px 13px;gap:8px;}
 .editable-amount input {width:clamp(100px,48%,220px);min-width:0;background:transparent;border:0;color:#f5f5f7;text-align:right;font-size:34px;font-weight:650;letter-spacing:-.04em;font-variant-numeric:tabular-nums;padding:3px 4px;outline:none;}
 .editable-amount:focus-within {border-color:#83b7ff80;}.editable-amount input:focus-visible {outline:none;}
-.daily-case-icon {color:#b9d1f4;}
-.clean-case-card,.clean-case-card.free-art-card {display:flex;flex-direction:column;align-items:stretch;gap:0;min-width:0;overflow:hidden;padding:0;background:#1b1d21;border:1px solid #ffffff0c;border-radius:22px;text-align:left;}
-.clean-case-art {height:140px;position:relative;display:grid;place-items:center;overflow:hidden;background:#21252b;color:#b1c8e7;}
-.clean-case-art>.gift-image {position:absolute;width:69%;height:100%;object-fit:contain;filter:drop-shadow(0 6px 6px #0004);}
-.clean-case-art>.case-art-0 {left:4%;top:-6%;z-index:2;}.clean-case-art>.case-art-1 {right:-2%;bottom:-15%;width:61%;height:87%;}
-.clean-case-info {display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:12px 13px;}.clean-case-info b {font-size:15px;font-weight:620;letter-spacing:-.025em;}.clean-case-info .star-price {font-size:12px;}.clean-case-free {color:#a7d6bf;font-size:12px;font-weight:600;}
-.single-case-grid {grid-template-columns:1fr;}.single-case-grid .clean-case-card {display:grid;grid-template-columns:45% minmax(0,1fr);align-items:center;}.single-case-grid .clean-case-art {height:126px;}.single-case-grid .clean-case-info {padding:16px;}
-.case-detail-page .prize-tile {background:#1b1d21;border:1px solid #ffffff0c;}.case-detail-hero {background:#17191d;border-color:#ffffff12;}
-@media(max-width:360px) {.clean-case-art {height:115px;}.topup-modal,.gram-deposit-flow {gap:10px;}.modal-hint {font-size:11px;}.deposit-copy-row {padding:10px;}.deposit-estimate {padding:10px;}.deposit-copy-row b {font-size:10px;}}
+@media(max-width:360px) {.topup-modal,.gram-deposit-flow {gap:10px;}.modal-hint {font-size:11px;}.deposit-copy-row {padding:10px;}.deposit-estimate {padding:10px;}.deposit-copy-row b {font-size:10px;}}
+
+/* Original image banner retains a small press response without altering the artwork. */
+@media(prefers-reduced-motion:no-preference) { .home-banner {transition:transform .24s cubic-bezier(.2,.8,.2,1);} .home-banner:active {transform:scale(.985);} }
+
+/* V6: profile and 25-cell slots, independent of the original case artwork. */
+.collector-v6 {gap:14px;}
+.collector-v6 .collector-cover {background:#1b1d21;border-radius:26px;}
+.collector-v6 .collector-identity {padding:18px 17px 11px;gap:12px;}
+.collector-v6 .collector-avatar {width:52px;height:52px;border:1px solid #ffffff22;}
+.collector-name-block {min-width:0;display:grid;gap:3px;}
+.collector-name-block small {font-size:11px;color:#8f949e;}
+.collector-v6 .collector-identity h1 {font-size:23px;font-weight:650;}
+.collector-wallet {display:grid;gap:7px;padding:12px 18px 5px;}
+.collector-wallet>small,.collector-summary small {font-size:12px;color:#a6aab2;}
+.collector-wallet>div {display:flex;align-items:center;gap:9px;font-size:clamp(28px,8vw,40px);font-weight:680;letter-spacing:-.05em;line-height:1.13;font-variant-numeric:tabular-nums;}
+.collector-wallet .currency-icon {width:27px;height:27px;}
+.collector-v6 .collector-actions {padding:14px;gap:8px;}
+.collector-v6 .collector-actions button {border-radius:16px;min-height:48px;}
+.collector-v6 .collector-actions button:first-child {background:#f1f3f5;color:#17191d;border-color:transparent;}
+.collector-summary {display:grid;grid-template-columns: minmax(0, .8fr) minmax(0,1.2fr);gap:8px;}
+.collector-summary>div {background:#1b1d21;border:1px solid #ffffff0b;border-radius:19px;padding:14px;min-width:0;display:grid;gap:9px;}
+.collector-summary strong {font-weight:650;font-size:21px;letter-spacing:-.035em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
+.collector-summary strong .star-price {font-size:inherit;color:#f5f5f5;}
+.collector-summary .currency-icon {width:18px!important;height:18px!important;}
+.collector-v6 .collector-feature {border:1px solid #ffffff10;border-radius:22px;min-height:130px;padding:12px 16px;background:radial-gradient(ellipse at 91% 60%,#303a47,transparent 65%),#202329;}
+.collector-v6 .collector-feature-copy strong {font-size:clamp(20px,5vw,27px);}
+.collector-v6 .collector-feature-art .gift-image {height:112px;}
+.collector-v6 .collector-heading {align-items:center;margin:8px 2px 11px;}
+.collector-sort {margin-left:auto;display:inline-flex;align-items:center;gap:5px;padding:8px 10px;background:#1e2125;border:1px solid #ffffff12;border-radius:20px;color:#e3e5e9;font-size:11px;white-space:nowrap;}
+.collector-v6 .collector-grid {grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;}
+.collector-v6 .collector-piece {padding:7px 8px 10px;border-radius:17px;gap:5px;}
+.collector-v6 .collector-piece-art {height:auto;aspect-ratio:1/1;}
+.collector-v6 .collector-piece-art .gift-image {width:90%;height:90%;object-fit:contain;}
+.collector-v6 .collector-piece b {font-size:11px;}
+.collector-v6 .collector-piece .star-price {font-size:11px;}
+.slots-five-page {gap:14px;}
+.slot5-machine {background:#1b1b20;border:1px solid #ffffff0e;border-radius:24px;padding:10px;overflow:hidden;}
+.slot5-top {display:flex;align-items:center;justify-content:space-between;padding:1px 5px 11px;min-height:31px;}
+.slot5-top>span {display:flex;align-items:center;gap:6px;color:#ffc96a;font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;}
+.slot5-top .currency-icon {width:19px;height:19px;}
+.slot5-top small {padding:5px 10px;border-radius:20px;background:#303035;color:#dfdfe3;font-size:10px;font-weight:600;}
+.slot5-board {position:relative;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;overflow:hidden;}
+.slot5-column {position:relative;aspect-ratio:1/5;overflow:hidden;min-width:0;}
+.slot5-track {position:absolute;top:0;left:0;right:0;will-change:transform;}
+.slot5-cell {width:100%;aspect-ratio:1;box-sizing:border-box;padding:3px;}
+.slot5-tile {width:100%;height:100%;display:grid;place-items:center;overflow:hidden;background:linear-gradient(150deg,#303035,#27272c);border:1px solid #ffffff12;border-radius:clamp(9px,3vw,15px);box-shadow:inset 0 1px 0 #ffffff08;}
+.slot5-tile>img,.slot5-tile>.gift-image {width:79%;height:79%;object-fit:contain;filter:drop-shadow(0 2px 3px #0004);}
+.slot5-tile .gift-placeholder {width:85%;height:85%;font-size:8px;}
+.slot5-tile .gift-placeholder small {display:none;}
+.slot5-active-line {position:absolute;pointer-events:none;inset:40% 20% 40% 20%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));}
+.slot5-active-line i {display:block;margin:3px;border:1.5px solid #c1c6d27d;border-radius:clamp(9px,3vw,15px);}
+.slot5-board.is-win .slot5-active-line i {border-color:#75e0b3;box-shadow:inset 0 0 0 1px #75e0b340;}
+.slot5-rule {margin:9px 2px 2px;text-align:center;color:#8e8e98;font-size:10px;line-height:1.4;}
+.slot5-feedback {min-height:48px;display:flex;align-items:center;justify-content:center;gap:10px;color:#9c9da5;font-size:12px;padding:1px 6px;}
+.slot5-feedback>.gift-image {width:38px;height:38px;object-fit:contain;}
+.slot5-feedback>span:has(b) {display:grid;gap:3px;flex:1;min-width:0;}
+.slot5-feedback b {font-size:13px;color:#f5f5f5;}
+.slot5-feedback small {font-size:11px;color:#a2a3a9;}
+.slot5-feedback .star-price {color:#ffd277;}
+.slot5-controls {display:grid;gap:9px;position:sticky;bottom:0;padding:12px 0 calc(10px + env(safe-area-inset-bottom,0px));background:#101113f5;z-index:3;}
+.slot5-bet {display:flex;align-items:center;gap:8px;min-height:52px;border-radius:18px;background:#222328;border:1px solid #ffffff13;padding:9px 10px 9px 14px;}
+.slot5-bet label {display:flex;gap:7px;align-items:center;flex:1;min-width:0;}
+.slot5-bet .currency-icon {width:18px;height:18px;}
+.slot5-bet input {font:inherit;font-weight:650;font-size:15px;min-width:0;width:100%;background:transparent;color:#fff;border:0;outline:none;appearance:textfield;}
+.slot5-bet input::-webkit-inner-spin-button,.slot5-bet input::-webkit-outer-spin-button {appearance:none;margin:0;}
+.slot5-bet button {width:33px;height:33px;border:0;border-radius:50%;display:grid;place-items:center;background:#404146;color:#f5f5f5;flex:none;}
+.slot5-bet button:disabled,.slot5-spin:disabled {opacity:.48;}
+.slot5-spin {width:100%;min-height:53px;border:0;border-radius:18px;background:#f8f8f9;color:#17191b;display:flex;align-items:center;justify-content:center;gap:8px;font-size:16px;font-weight:650;}
+.slot5-spin .slots-spinner {border-color:#17191b33;border-top-color:#17191b;}
+.slot5-spin:active:not(:disabled),.slot5-bet button:active:not(:disabled) {transform:scale(.97);}
+.slot5-hint {text-align:center;color:#d7a1a1;font-size:11px;}
+@media (max-width:360px) {.slot5-machine{padding:7px;}.slot5-cell{padding:2px;}.slot5-active-line i{margin:2px;}.collector-summary>div{padding:11px;}.collector-summary strong{font-size:18px;}.collector-v6 .collector-piece{padding:5px 6px 9px;}}

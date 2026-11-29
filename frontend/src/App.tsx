@@ -262,6 +262,12 @@ export default function App() {
   const [rouletteFastMode,setRouletteFastMode]=useState(false);
   const [opening,setOpening]=useState(false);
   const [upgradeBusy,setUpgradeBusy]=useState(false);
+  // Keep the server snapshot out of the presentation until the game has visibly stopped.
+  const gamePresentation=useRef({busy:false,epoch:0});
+  const setGameBusy=(busy:boolean)=>{
+    gamePresentation.current={busy,epoch:gamePresentation.current.epoch+1};
+    setUpgradeBusy(busy);
+  };
   const reducedMotion=useReducedMotion();
   const [toast,setToast]=useState<Notice|null>(null);
   const noticeId=useRef(0);
@@ -361,13 +367,14 @@ export default function App() {
       try {
         if(document.visibilityState!=="hidden"){
           const before=accountSnapshot();
+          const beforeGame=gamePresentation.current;
           const [requests,events,me]=await Promise.all([
             api<WithdrawalRequest[]>("/api/withdrawals"), api<any[]>("/api/live"), api<any>("/api/me")
           ]);
           if(!alive)return;
           setWithdrawals(requests);setLiveDrops(events);
           const after=accountSnapshot();
-          if(!before.pending&&!after.pending&&before.version===after.version&&!actionLock.current){
+          if(!before.pending&&!after.pending&&before.version===after.version&&!actionLock.current&&!beforeGame.busy&&!gamePresentation.current.busy&&beforeGame.epoch===gamePresentation.current.epoch){
             setBalance(Number(me.user?.balance)||0);
             const next:OwnedGift[]=(me.inventory||[]).map((x:any)=>({uid:String(x.inventory_id),giftId:x.gift_id,acquiredAt:Date.parse(x.acquired_at)}));
             const old=knownInventory.current;
@@ -447,7 +454,7 @@ export default function App() {
     setBalance(me.user.balance);
     setInventory((me.inventory||[]).map((x:any)=>({uid:String(x.inventory_id),giftId:x.gift_id,acquiredAt:Date.parse(x.acquired_at)})));
   };
-  const showTopup=()=>{setTopupMethod("stars");setTopupOpen(true);};
+  const showTopup=()=>{if(gamePresentation.current.busy)return;setTopupMethod("stars");setTopupOpen(true);};
   const showGiftTopup=()=>{setTopupMethod("gift");setTopupOpen(true);};
   const copyText=async(value:string,label:string)=>{
     try{await navigator.clipboard.writeText(value);notify(`${label} скопирован`);}
@@ -471,16 +478,16 @@ export default function App() {
   const ownedGift=(item:OwnedGift)=>byId.get(item.giftId);
 
   const go=(p:Page)=>{
-    if(opening||upgradeBusy||actionLock.current){notify("Дождитесь результата");return;}
+    if(opening||upgradeBusy||gamePresentation.current.busy||actionLock.current){notify("Дождитесь результата");return;}
     tap();
     if(p!==page)setPageHistory(old=>[...old,page]);
     window.scrollTo({top:0,behavior:"instant"});
     setPage(p);
     if(p!=="case-detail")setActiveCase(null);
   };
-  const goRoot=(p:Page)=>{if(opening||upgradeBusy||actionLock.current){notify("Дождитесь результата");return;}tap();setPageHistory([]);setPage(p);setActiveCase(null);window.scrollTo({top:0,behavior:"instant"});};
+  const goRoot=(p:Page)=>{if(opening||upgradeBusy||gamePresentation.current.busy||actionLock.current){notify("Дождитесь результата");return;}tap();setPageHistory([]);setPage(p);setActiveCase(null);window.scrollTo({top:0,behavior:"instant"});};
   const goBack=()=>{
-    if(opening||upgradeBusy||actionLock.current){notify("Дождитесь результата");return;}
+    if(opening||upgradeBusy||gamePresentation.current.busy||actionLock.current){notify("Дождитесь результата");return;}
     tap();
     const previous=pageHistory[pageHistory.length-1];
     if(previous){
@@ -742,6 +749,7 @@ export default function App() {
         aria-label={`Баланс: ${fmt(balance)} звёзд. Пополнить баланс`}
         title="Пополнить баланс"
         onClick={showTopup}
+        disabled={upgradeBusy}
       >
         <CurrencyIcon/><AnimatedBalance value={balance}/><Plus size={19} strokeWidth={2.6}/>
       </button>
@@ -757,9 +765,9 @@ export default function App() {
       {page==="case-detail" && activeCase && <CaseDetail c={activeCase} opening={opening} roulettePrizes={roulettePrizes} rouletteFastMode={rouletteFastMode} openCount={caseOpenCount} fastMode={caseFastMode} onFastModeChange={setCaseFastMode} onCountChange={setCaseOpenCount} freeCaseRemainingMs={freeCaseRemainingMs} onOpen={(fast)=>openCase(activeCase,fast)} onRouletteComplete={finishRoulette}/>}
       {page==="shop" && <ShopScreen items={shopItems} search={search} setSearch={setSearch} sort={sort} setSort={setSort} rarity={rarityFilter} setRarity={setRarityFilter} onGift={(g)=>openGiftModal(g)} />}
       {page==="leaders" && <LeadersScreen token={token} photoUrl={photoUrl}/>}
-      {page==="profile" && <ProfileScreen onShop={()=>goRoot("shop")} name={displayName} photoUrl={photoUrl} inventory={inventory} onTopup={showTopup} onWithdraw={startStarsWithdrawal} onGift={(g,uid)=>openGiftModal(g,uid)} onAdmin={()=>go("admin")} isAdmin={adminAllowed}/> }
-      {page==="upgrade" && <UpgradeScreen inventory={inventory} initialUid={upgradeInitialUid} token={token} onBack={goBack} onRemove={removeOwned} onAdd={addOwned} onToast={notify} onBusy={setUpgradeBusy}/>}
-      {page==="slots" && <SlotsScreen balance={balance} setBalance={setBalance} token={token} onToast={notify} onPrize={addOwned}/>}
+      {page==="profile" && <ProfileScreen onShop={()=>goRoot("shop")} name={displayName} photoUrl={photoUrl} balance={balance} inventory={inventory} onTopup={showTopup} onWithdraw={startStarsWithdrawal} onGift={(g,uid)=>openGiftModal(g,uid)} onAdmin={()=>go("admin")} isAdmin={adminAllowed}/> }
+      {page==="upgrade" && <UpgradeScreen inventory={inventory} initialUid={upgradeInitialUid} token={token} onBack={goBack} onRemove={removeOwned} onAdd={addOwned} onToast={notify} onBusy={setGameBusy}/>}
+      {page==="slots" && <SlotsScreen balance={balance} setBalance={setBalance} token={token} onToast={notify} onPrize={addOwned} onBusy={setGameBusy}/>}
       {page==="mines" && <MinesScreen balance={balance} setBalance={setBalance} token={token} onToast={notify}/>}
       {page==="admin" && <AdminScreen onBack={goBack} token={token} onToast={notify} ownId={userId} onRefresh={refreshAccount} />}
     </motion.div></AnimatePresence>
@@ -968,8 +976,8 @@ function GamesHome({onOpen}:{onOpen:(p:Page)=>void;onToast:(s:string)=>void}) {
   ];
   return <div className="page-stack home-games">
     <div className="page-title home-heading"><h1>Игры</h1></div>
-    <motion.button whileTap={{scale:.98}} className="home-feature ios-feature" onClick={()=>onOpen("cases")} aria-label="Открыть каталог кейсов"><div className="home-feature-copy"><small>Коллекция</small><strong>Кейсы</strong><span>Подарки Telegram</span><span className="home-feature-cta">Открыть <ChevronRight size={16}/></span></div><MenuCaseIcon/></motion.button>
-    <button className="daily-case" onClick={()=>onOpen("free-case")}><span className="daily-case-icon"><Gift size={26} strokeWidth={1.7}/></span><span><b>Бесплатный кейс</b><small>Раз в 24 часа · подписка на канал</small></span><ChevronRight size={19}/></button>
+    <button className="home-feature home-banner" onClick={()=>onOpen("cases")} aria-label="Кейсы — выбейте новый подарок для своей коллекции"><img src="/assets/banners/cases-collection.png" alt="Кейсы. Выбейте новый подарок для своей коллекции" fetchPriority="high"/></button>
+    <button className="daily-case" onClick={()=>onOpen("free-case")}><span className="daily-case-icon"><img src="/assets/banners/free-case.png" alt=""/></span><span><b>Бесплатный кейс</b><small>Раз в 24 часа · подписка на канал</small></span><ChevronRight size={19}/></button>
     <div className="section-row home-section-heading"><h2>Другие игры</h2></div>
     <div className="home-game-grid">
       {games.map(game=><button key={game.id} className={`home-game home-game-${game.theme}`} onClick={()=>onOpen(game.id)}><span className="home-game-icon"><game.icon size={27} strokeWidth={1.5}/></span><ArrowUpRight className="home-game-arrow" size={16}/><h3>{game.title}</h3><p>{game.desc}</p></button>)}
@@ -980,127 +988,106 @@ function GamesHome({onOpen}:{onOpen:(p:Page)=>void;onToast:(s:string)=>void}) {
 
 type SlotsSpinResult = { won:boolean; gift:GiftItem|null; gift_id:string|null; inventory_id:number|null; balance:number; bet:number; roll:number; win_probability:number };
 
-function shuffleSlotGifts(source:GiftItem[]) {
-  const result=[...source];
-  for(let i=result.length-1;i>0;i--){
-    const j=Math.floor(Math.random()*(i+1));
-    [result[i],result[j]]=[result[j],result[i]];
-  }
-  return result;
+// The promise resolves only after the final transform has had a chance to paint.
+// A suspended WebView cannot reveal the result while requestAnimationFrame is paused.
+function animatePainted(duration:number, draw:(elapsed:number)=>void):Promise<void>{
+  return new Promise(resolve=>{
+    let started:number|undefined;
+    const frame=(now:number)=>{
+      if(started===undefined)started=now;
+      const elapsed=Math.min(duration,now-started);
+      draw(elapsed);
+      if(elapsed<duration)requestAnimationFrame(frame);
+      else requestAnimationFrame(()=>resolve());
+    };
+    requestAnimationFrame(frame);
+  });
 }
-
-function buildSlotReel(gifts:GiftItem[],target:GiftItem, targetIndex:number) {
-  const pool=shuffleSlotGifts(gifts);
-  while(pool.length<targetIndex) pool.push(gifts[Math.floor(Math.random()*gifts.length)]);
-  pool.splice(targetIndex,0,target);
-  while(pool.length<targetIndex+2) pool.push(gifts[Math.floor(Math.random()*gifts.length)] ?? target);
-  return pool;
-}
-
-function SlotsScreen({balance,setBalance,token,onToast,onPrize}:{balance:number;setBalance:React.Dispatch<React.SetStateAction<number>>;token:string;onToast:(s:string)=>void;onPrize:(giftId:string,uid:string)=>string}) {
+const slotRandom=(pool:GiftItem[])=>pool[Math.floor(Math.random()*pool.length)];
+const slotFive=(pool:GiftItem[])=>Array.from({length:5},()=>slotRandom(pool));
+function SlotsScreen({balance,setBalance,token,onToast,onPrize,onBusy}:{balance:number;setBalance:React.Dispatch<React.SetStateAction<number>>;token:string;onToast:(s:string)=>void;onPrize:(giftId:string,uid:string)=>string;onBusy:(busy:boolean)=>void}) {
   const {gifts}=React.useContext(CatalogContext);
+  const pool=useMemo(()=>gifts.filter(g=>g.image_status!=="star"),[gifts]);
+  const reduced=useReducedMotion();
   const [bet,setBet]=useState(25);
   const [busy,setBusy]=useState(false);
   const spinLock=useRef(false);
   const [spinning,setSpinning]=useState(false);
-  const [spinKey,setSpinKey]=useState(0);
-  const [reels,setReels]=useState<GiftItem[][]>(()=>[
-    gifts.slice(0,3),
-    gifts.slice(1,4),
-    gifts.slice(2,5)
-  ]);
+  const [columns,setColumns]=useState<GiftItem[][]>(()=>Array.from({length:5},()=>slotFive(pool)));
   const [result,setResult]=useState<SlotsSpinResult|null>(null);
-  const targetIndex=gifts.length+12;
-  const rowHeight=76;
-
+  const trackRefs=useRef<Array<HTMLDivElement|null>>([]);
+  const finalBoard=useRef(columns);
+  const job=useRef<{response:SlotsSpinResult;final:GiftItem[][];duration:number}|null>(null);
+  React.useLayoutEffect(()=>{trackRefs.current.forEach(node=>{if(node)node.style.transform="translate3d(0,0,0)";});},[columns]);
   useEffect(()=>{
-    if(!spinning)return;
-    const timer=window.setTimeout(()=>{
-      setSpinning(false);
-      setBusy(false);spinLock.current=false;
-    },3900);
-    return ()=>window.clearTimeout(timer);
-  },[spinning,spinKey]);
-
+    const current=job.current;
+    if(!current)return;
+    job.current=null;
+    const lengths=columns.map(items=>items.length);
+    const finish=async()=>{
+      try{
+        await animatePainted(current.duration,elapsed=>{
+          lengths.forEach((length,i)=>{
+            const progress=current.duration===0?1:Math.min(1,elapsed/(current.duration-160*(4-i)));
+            const eased=1-Math.pow(1-progress,3.8);
+            const y=-(length-5)/length*100*eased;
+            const node=trackRefs.current[i];if(node)node.style.transform=`translate3d(0,${y}%,0)`;
+          });
+        });
+        if(current.response.won&&current.response.gift&&current.response.inventory_id){onPrize(current.response.gift.id,String(current.response.inventory_id));}
+        setResult(current.response);tap();
+      }catch(error:any){onToast("Не удалось показать результат: "+error.message);}
+      finally{
+        finalBoard.current=current.final;
+        // Collapse the tracks to the final five cells without changing the visible board.
+        setColumns(current.final);setSpinning(false);setBusy(false);spinLock.current=false;onBusy(false);
+      }
+    };
+    void finish();
+  },[columns]);
   const changeBet=(delta:number)=>setBet(current=>Math.max(25,Math.min(1_000_000,balance,current+delta)));
   const spin=async()=>{
-    if(busy||spinLock.current)return;
-    if(!token){onToast("Подключи Telegram-профиль, чтобы играть в слоты");return;}
-    if(bet<25||bet>balance){onToast("Ставка минимум 25 ⭐ и не больше баланса");return;}
-    spinLock.current=true;setBusy(true);setResult(null);tap();
+    if(spinLock.current)return;
+    if(!token){onToast("Открой Mini App через Telegram");return;}
+    if(!Number.isInteger(bet)||bet<25||bet>balance){onToast("Ставка минимум 25 ⭐ и не больше баланса");return;}
+    if(pool.length<3){onToast("Каталог подарков недоступен");return;}
+    spinLock.current=true;onBusy(true);setBusy(true);setResult(null);tap();
     try{
       const response=await api<SlotsSpinResult>("/api/slots/spin",{bet});
       setBalance(response.balance);
-      let targets:GiftItem[];
-      if(response.won&&response.gift){
-        targets=[response.gift,response.gift,response.gift];
-        if(!response.inventory_id)throw new Error("Сервер не вернул ID выигранного NFT");
-        onPrize(response.gift.id,String(response.inventory_id));
-      }else{
-        const shuffled=shuffleSlotGifts(gifts);
-        targets=shuffled.slice(0,3);
-        while(targets.length<3)targets.push(shuffled[0]);
+      if(response.won&&(!response.gift||!response.inventory_id))throw new Error("Сервер не вернул выигранный подарок");
+      const final=Array.from({length:5},()=>slotFive(pool));
+      if(response.won&&response.gift){for(let i=1;i<=3;i++)final[i][2]=response.gift;}
+      else{
+        // A losing response must never display a matching active line.
+        const distinct=pool.filter(g=>g.id!==final[1][2].id);
+        final[2][2]=slotRandom(distinct);
       }
-      const nextReels=targets.map(target=>buildSlotReel(gifts,target,targetIndex));
-      setReels(nextReels);
-      setSpinKey(key=>key+1);
-      setResult(response);
-      setSpinning(true);
-    }catch(error:any){
-      spinLock.current=false;setBusy(false);
-      onToast("Не удалось запустить слоты: "+error.message);
-    }
+      const tracks=final.map((items,i)=>[...finalBoard.current[i],...Array.from({length:10+i*3},()=>slotRandom(pool)),...items]);
+      job.current={response,final,duration:reduced?0:2800};setSpinning(true);setColumns(tracks);
+    }catch(error:any){spinLock.current=false;onBusy(false);setBusy(false);onToast("Не удалось запустить слоты: "+error.message);}
   };
-
-  return <div className="page-stack slots-page">
-    <div className="page-title slots-title"><div><h1>Слоты</h1><p>Три NFT на линии — и подарок твой</p></div><span className="slots-live-mark"><i/> LIVE</span></div>
-    <section className="slots-machine" aria-label="Игровой автомат с тремя барабанами">
-      <div className="slots-machine-top"><span>CloudeGift <b>SLOTS</b></span></div>
-      <div className={`slots-reels ${spinning?"is-spinning":""}`}>
-        <div className="slots-win-line" aria-hidden="true"><span/><span/><span/></div>
-        {reels.map((items,index)=>{
-          const offset=-(targetIndex*rowHeight-rowHeight);
-          return <div className="slots-reel" key={`${spinKey}-${index}`}>
-            <motion.div
-              className="slots-reel-track"
-              initial={{y:0}}
-              animate={{y:spinKey>0?offset:0}}
-              transition={{duration:2.85+index*.25,delay:index*.08,ease:[0.08,0.72,0.12,1]}}
-            >
-              {items.map((gift,itemIndex)=><div className={`slots-symbol ${spinning&&itemIndex===targetIndex?"is-target":""}`} key={`${gift.id}-${itemIndex}`}>
-                <GiftImage gift={gift}/>
-              </div>)}
-            </motion.div>
-          </div>;
-        })}
+  return <div className="page-stack slots-page slots-five-page">
+    <div className="page-title"><h1>Слоты</h1></div>
+    <section className="slot5-machine" aria-label="Поле из 25 символов">
+      <div className="slot5-top"><span><CurrencyIcon/><AnimatedBalance value={result?.won&&result.gift?result.gift.price_stars:0}/></span><small>{result?.won?"Подарок":spinning?"Вращение":"Выигрыш"}</small></div>
+      <div className={`slot5-board ${spinning?"is-spinning":""} ${result?.won?"is-win":""}`}>
+        {columns.map((items,column)=><div className="slot5-column" key={column}>
+          <div className="slot5-track" ref={node=>{trackRefs.current[column]=node;}}>
+            {items.map((gift,index)=><div className="slot5-cell" key={index}><div className="slot5-tile">{gift.image?<img src={imageSrc(gift)} alt="" decoding="async"/>:<GiftImage gift={gift}/>}</div></div>)}
+          </div>
+        </div>)}
+        {!spinning&&<div className="slot5-active-line" aria-hidden="true"><i/><i/><i/></div>}
       </div>
-      <div className="slots-machine-footer"><span>3 БАРАБАНА</span><span>{gifts.length} NFT В ПУЛЕ</span></div>
+      <p className="slot5-rule">Зачётная линия: три выделенные ячейки</p>
     </section>
-
-    {result&&!spinning&&<motion.section className={`slots-result ${result.won?"is-win":"is-lose"}`} initial={{opacity:0,y:10,scale:.97}} animate={{opacity:1,y:0,scale:1}}>
-      {result.won&&result.gift?<>
-        <div className="slots-result-kicker"><Sparkles size={16}/> ВЫИГРЫШ · NFT ДОБАВЛЕН В ИНВЕНТАРЬ</div>
-        <div className="slots-result-gift"><GiftImage gift={result.gift}/><div><b>{result.gift.name}</b><small>{result.gift.rarity} · {fmt(result.gift.price_stars)} ⭐</small></div></div>
-      </>:<>
-        <div className="slots-result-kicker">ПРОКРУТКА ЗАВЕРШЕНА</div>
-        <b>В этот раз без выигрыша</b>
-        <small>Барабаны остановились. Попробуй ещё раз.</small>
-      </>}
-    </motion.section>}
-
-    <section className="slots-controls">
-      <div className="slots-bet-label"><span>ТВОЯ СТАВКА</span><span>МИНИМУМ 25 ⭐</span></div>
-      <div className="slots-bet-stepper">
-        <button type="button" aria-label="Уменьшить ставку" disabled={busy||bet<=25} onClick={()=>changeBet(-25)}><Minus size={19}/></button>
-        <label><CurrencyIcon/><input aria-label="Ставка в Stars" type="number" min="25" max={Math.max(25,balance)} step="25" value={bet} disabled={busy} onChange={event=>setBet(Math.max(25,Math.min(1_000_000,Number(event.target.value)||25)))}/></label>
-        <button type="button" aria-label="Увеличить ставку" disabled={busy||bet>=balance||bet>=1_000_000} onClick={()=>changeBet(25)}><Plus size={19}/></button>
-      </div>
-      <button type="button" className="slots-spin-button" onClick={spin} disabled={busy||balance<bet}>
-        {busy?<><span className="slots-spinner"/> {spinning?"Крутятся барабаны…":"Запускаем…"}</>:<>КРУТИТЬ <RotateCcw size={19}/></>}
-      </button>
+    <div className="slot5-feedback" aria-live="polite">{result?result.won&&result.gift?<><GiftImage gift={result.gift}/><span><b>{result.gift.name}</b><small>Подарок в инвентаре</small></span><StarPrice value={result.gift.price_stars}/></>:<span>Без выигрыша</span>:<span>{busy?"Ожидание результата…":"Три одинаковых подарка на линии"}</span>}</div>
+    <section className="slot5-controls">
+      <div className="slot5-bet"><label><CurrencyIcon/><input aria-label="Ставка в Stars" type="number" min="25" max={Math.max(25,balance)} step="25" value={bet} disabled={busy} onChange={event=>setBet(Math.max(25,Math.min(1_000_000,Math.floor(Number(event.target.value)||25))))}/></label>
+        <button type="button" aria-label="Уменьшить ставку" disabled={busy||bet<=25} onClick={()=>changeBet(-25)}><Minus size={19}/></button><button type="button" aria-label="Увеличить ставку" disabled={busy||bet>=balance||bet>=1_000_000} onClick={()=>changeBet(25)}><Plus size={19}/></button></div>
+      <button type="button" className="slot5-spin" onClick={spin} disabled={busy||balance<bet||pool.length<3}>{busy?<><span className="slots-spinner"/>{spinning?"Крутится…":"Запуск…"}</>:"Крутить"}</button>
+      {balance<bet&&<small className="slot5-hint">Недостаточно звёзд</small>}
     </section>
-
-    <div className="slots-note"><Shield size={15}/><span>Результат каждого спина определяет сервер. При победе случайный NFT из всего каталога добавляется в инвентарь.</span></div>
   </div>;
 }
 
@@ -1125,7 +1112,7 @@ function FreeCasesScreen({onChoose}:{onChoose:(c:CaseItem)=>void}) {
   };
   return <div className="page-stack">
     <div className="page-title"><h1>Бесплатный кейс</h1><p>Одно открытие в 24 часа после подписки на канал</p></div>
-    <div className="case-grid single-case-grid">
+    <div className="case-grid">
       <CaseCard c={freeCase} onClick={()=>onChoose(freeCase)}/>
     </div>
   </div>;
@@ -1140,14 +1127,23 @@ function CasesScreen({onChoose}:{onChoose:(c:CaseItem)=>void}) {
 }
 function CaseCard({c,onClick}:{c:CaseItem;onClick:()=>void}) {
   const {byId}=React.useContext(CatalogContext);
-  const preview=c.items.filter(x=>!isStarPrize(x)).map(x=>byId.get(x.gift_id)).filter(Boolean) as GiftItem[];
-  const free=c.id==="free-case";
-  return <motion.button whileTap={{scale:.98}} className={`case-card clean-case-card${free?" free-art-card":""}`} onClick={()=>{tap();onClick();}} aria-label={c.name}>
-    <div className="clean-case-art">{preview.length?<>{preview.slice(0,2).map((g,i)=><GiftImage key={g.id} gift={g} className={`case-art-${i}`}/>)}</>:<Gift size={52} strokeWidth={1.3}/>}</div>
-    <div className="clean-case-info"><b>{c.name}</b>{free?<span className="clean-case-free">Бесплатно</span>:<StarPrice value={c.price_stars}/>}</div>
-  </motion.button>;
+  if(c.id==="free-case")return <button className="case-card free-art-card" onClick={()=>{tap();onClick();}} aria-label="Бесплатный кейс"><img src="/assets/banners/free-case.png" alt="Бесплатный кейс" loading="lazy"/></button>;
+  const preview=c.items.filter(x=>!isStarPrize(x)).slice(0,3).map(x=>byId.get(x.gift_id)).filter(Boolean) as GiftItem[];
+  return <button className={`case-card theme-${c.theme} ${c.id==="free-case"?"case-card-free":""} ${c.banner?"has-banner":""}`} onClick={()=>{tap();onClick();}}>
+    {c.banner ? <div className="case-banner-art">
+      <img src={`/${c.banner}`} alt={c.name} loading="lazy"/>
+      <div className="case-banner-price">{c.price_stars===0?<span className="free-case-card-price">БЕСПЛАТНО</span>:<StarPrice value={c.price_stars}/>}</div>
+    </div> : <>
+      <div className="case-scene">
+        <div className="case-orb"/>
+        <div className="case-gifts">{preview.map((g,i)=><GiftImage key={g.id} gift={g} className={`case-gift gift-pos-${i}`}/>)}</div>
+        <div className="case-chest"><Package size={33}/><span>CG</span></div>
+        <span className="case-scene-glint"/>
+      </div>
+      <div className="case-card-info"><b>{c.name}</b>{c.price_stars===0?<span className="free-case-card-price">БЕСПЛАТНО</span>:<StarPrice value={c.price_stars}/>}</div>
+    </>}
+  </button>;
 }
-
 function CaseDetail({c,opening,roulettePrizes,rouletteFastMode,openCount,fastMode,onFastModeChange,onCountChange,freeCaseRemainingMs,onOpen,onRouletteComplete}:{c:CaseItem;opening:boolean;roulettePrizes:CasePrize[]|null;rouletteFastMode:boolean;openCount:number;fastMode:boolean;onFastModeChange:(value:boolean)=>void;onCountChange:(count:number)=>void;freeCaseRemainingMs:number;onOpen:(fast:boolean)=>void;onRouletteComplete:()=>void}) {
   const {byId}=React.useContext(CatalogContext);
   const prizes=c.items.map(item=>({item,gift:byId.get(item.gift_id)})).sort((a,b)=>Number(isStarPrize(a.item))-Number(isStarPrize(b.item)));
@@ -1286,41 +1282,46 @@ function LeadersScreen({token,photoUrl}:{token:string;photoUrl:string}) {
   </div>;
 }
 
-function ProfileScreen({ name, photoUrl, inventory, onTopup, onWithdraw, onGift, onShop, isAdmin, onAdmin }: {
-  name: string; photoUrl: string; inventory: OwnedGift[];
+function ProfileScreen({ name, photoUrl, balance, inventory, onTopup, onWithdraw, onGift, onShop, isAdmin, onAdmin }: {
+  name: string; photoUrl: string; balance:number; inventory: OwnedGift[];
   onTopup: () => void; onWithdraw: () => void; onGift: (gift: GiftItem, uid: string) => void;
   onShop: () => void; isAdmin: boolean; onAdmin: () => void;
 }) {
   const { byId } = React.useContext(CatalogContext);
   const [failedPhoto, setFailedPhoto] = React.useState("");
+  const [order,setOrder]=useState<"recent"|"value">("recent");
   const initials = name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join("").toUpperCase();
   const pieces = inventory.flatMap(item => {
     const gift = byId.get(item.giftId);
-    return gift ? [{ uid: item.uid, gift }] : [];
+    return gift ? [{ uid: item.uid, gift, acquiredAt:item.acquiredAt }] : [];
   });
   const featured = pieces.reduce<typeof pieces[number] | undefined>((best, piece) =>
     !best || piece.gift.price_stars > best.gift.price_stars ? piece : best, undefined);
 
-  return <div className="collector-profile">
+  const total=pieces.reduce((sum,piece)=>sum+piece.gift.price_stars,0);
+  const sorted=[...pieces].sort((a,b)=>order==="value"?b.gift.price_stars-a.gift.price_stars:b.acquiredAt-a.acquiredAt);
+  return <div className="collector-profile collector-v6">
     <section className="collector-cover" aria-labelledby="collector-name">
       <div className="collector-identity">
         <div className="collector-avatar">{photoUrl && failedPhoto !== photoUrl
           ? <img src={photoUrl} alt="" onError={() => setFailedPhoto(photoUrl)}/>
           : initials || <UserCircle size={28}/>}</div>
-        <h1 id="collector-name">{name}</h1>
+        <div className="collector-name-block"><small>Профиль</small><h1 id="collector-name">{name}</h1></div>
       </div>
-      {featured && <button type="button" className="collector-feature" onClick={() => onGift(featured.gift, featured.uid)}>
+      <div className="collector-wallet"><small>Баланс</small><div><CurrencyIcon/><AnimatedBalance value={balance}/></div></div>
+      <div className="collector-actions">
+        <button type="button" onClick={onTopup}><Plus size={18}/>Пополнить</button>
+        <button type="button" onClick={onWithdraw}><ArrowUpRight size={18}/>Вывести</button>
+      </div>
+    </section>
+    <div className="collector-summary"><div><small>Подарки</small><strong>{fmt(inventory.length)}</strong></div><div><small>Стоимость коллекции</small><strong><StarPrice value={total}/></strong></div></div>
+    {featured && <button type="button" className="collector-feature" onClick={() => onGift(featured.gift, featured.uid)}>
         <span className="collector-feature-copy"><small>Самый ценный подарок</small><strong>{featured.gift.name}</strong><StarPrice value={featured.gift.price_stars}/></span>
         <span className="collector-feature-art"><GiftImage gift={featured.gift}/></span>
       </button>}
-      <div className="collector-actions">
-        <button type="button" onClick={onTopup}><Plus size={17}/>Пополнить</button>
-        <button type="button" onClick={onWithdraw}><ArrowUpRight size={17}/>Вывести</button>
-      </div>
-    </section>
     <section aria-labelledby="collector-inventory">
-      <div className="collector-heading"><h2 id="collector-inventory">Инвентарь</h2><span>{inventory.length}</span></div>
-      {pieces.length > 0 ? <div className="collector-grid">{pieces.map(({uid, gift}, index) =>
+      <div className="collector-heading"><h2 id="collector-inventory">Инвентарь</h2><span>{inventory.length}</span>{pieces.length>1&&<button type="button" className="collector-sort" onClick={()=>setOrder(x=>x==="recent"?"value":"recent")}><ArrowDownUp size={14}/>{order==="recent"?"Новые":"По цене"}</button>}</div>
+      {pieces.length > 0 ? <div className="collector-grid">{sorted.map(({uid, gift}, index) =>
         <button type="button" className="collector-piece" key={uid} onClick={() => onGift(gift, uid)}
           style={{animationDelay: (Math.min(index, 5) * 24) + "ms"}}>
           <span className="collector-piece-art"><GiftImage gift={gift}/></span>
@@ -1341,10 +1342,11 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
   const [targetId,setTargetId]=useState("");
   const [picker,setPicker]=useState<"source"|"target"|null>(null);
   const [spinning,setSpinning]=useState(false);
-  const [wheelRotation,setWheelRotation]=useState(0);
+  const rotor=useRef<HTMLDivElement|null>(null);
+  const wheelRotation=useRef(0);
   const reduced=useReducedMotion();
   const running=useRef(false);
-  const animationDone=useRef<(()=>void)|null>(null);
+
   const [displayChance,setDisplayChance]=useState<number|null>(null);
   const [settled,setSettled]=useState<"success"|"failure"|null>(null);
   const [outcome,setOutcome]=useState<{success:boolean;source:GiftItem;target:GiftItem;chance:number}|null>(null);
@@ -1357,12 +1359,12 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
   const quickTarget=(mult:number)=>{
     if(!sourceGift)return;
     const next=targets.find(g=>g.price_stars>=sourceGift.price_stars*mult);
-    if(next)setTargetId(next.id);else onToast("В каталоге нет цели с таким множителем");
+    if(next){setDisplayChance(null);setSettled(null);setTargetId(next.id);}else onToast("В каталоге нет цели с таким множителем");
   };
   const run=async()=>{
     if(!source||!sourceGift||!target){onToast("Выбери исходный и целевой подарок");return;}
     if(running.current)return;
-    running.current=true;onBusy(true);setSpinning(true);setSettled(null);setOutcome(null);tap();
+    running.current=true;onBusy(true);setDisplayChance(chance);setSpinning(true);setSettled(null);setOutcome(null);tap();
     try {
       let success:boolean;
       let finalChance=chance;
@@ -1375,19 +1377,16 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
       setDisplayChance(finalChance);
       const greenDegrees=Math.max(0,Math.min(360,finalChance*3.6));
       const stopDegrees=success?greenDegrees/2:greenDegrees+(360-greenDegrees)/2;
-      const complete=new Promise<void>(resolve=>{
-        const finish=()=>{
-          window.clearTimeout(timer);
-          animationDone.current=null;
-          resolve();
-        };
-        const timer=window.setTimeout(finish,reduced?0:4500);
-        animationDone.current=finish;
+      const from=wheelRotation.current;
+      const end=from+360*6+((stopDegrees-(from%360)+360)%360);
+      const duration=reduced?0:4200;
+      await animatePainted(duration,elapsed=>{
+        const t=duration===0?1:elapsed/duration;
+        const rotation=from+(end-from)*(1-Math.pow(1-t,4));
+        wheelRotation.current=rotation;
+        if(rotor.current)rotor.current.style.transform=`rotate(${rotation}deg)`;
       });
-      setWheelRotation(current=>current+360*6+((stopDegrees-(current%360)+360)%360));
-      await complete;
       setSettled(success?"success":"failure");
-      await new Promise(resolve=>window.setTimeout(resolve,reduced?0:420));
       onRemove(source.uid);
       if(success){
         if(!newInventoryId)throw new Error("Сервер не вернул ID улучшенного подарка");
@@ -1396,9 +1395,11 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
       setOutcome({success,source:sourceGift,target,chance:finalChance});
       tap();
     } catch(e:any) {
-      onToast("Апгрейд не выполнен: "+e.message);
-    } finally {running.current=false;onBusy(false);setSpinning(false);setDisplayChance(null);}
+      setDisplayChance(null);setSettled(null);onToast("Апгрейд не выполнен: "+e.message);
+    } finally {running.current=false;onBusy(false);setSpinning(false);}
   };
+  const clearResult=()=>{setOutcome(null);setDisplayChance(null);setSettled(null);setTargetId("");setSourceUid(inventory[0]?.uid||"");};
+  const resetSelection=()=>{setDisplayChance(null);setSettled(null);};
   const shownChance=displayChance??chance;
   const chanceLabel=shownChance>0&&shownChance<.01?"< 0,01":Number(shownChance.toFixed(2)).toLocaleString("ru-RU");
   return <div className="page-stack upgrade-page">
@@ -1411,8 +1412,8 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
         <motion.circle cx="150" cy="150" r="119" fill="none" stroke="#64d4b3" strokeWidth="13" pathLength="100" strokeDasharray="100" transform="rotate(-90 150 150)" animate={{strokeDashoffset:100-shownChance}} transition={{duration:.5,ease:[.22,1,.36,1]}}/>
         <circle cx="150" cy="150" r="100" fill="#1a1e24" stroke="#ffffff0a"/>
       </svg>
-      <motion.div className="precision-rotor" animate={{rotate:wheelRotation}} transition={{duration:reduced?0:4.2,ease:[.12,.72,.12,1]}} onAnimationComplete={()=>{const done=animationDone.current;animationDone.current=null;done?.();}}><div className="precision-needle"/></motion.div>
-      <div className="precision-center"><span>{spinning?"АПГРЕЙД":"ШАНС УСПЕХА"}</span><strong>{target?chanceLabel:"—"}<small>{target?"%":""}</small></strong><p>{settled?settled==="success"?"Готово":"Не в этот раз":spinning?"Улучшение подарка":sourceGift&&target?`×${(target.price_stars/sourceGift.price_stars).toFixed(2)}`:"Выберите подарки"}</p></div>
+      <div ref={rotor} className="precision-rotor"><div className="precision-needle"/></div>
+      <div className="precision-center"><span>{spinning?"АПГРЕЙД":"ШАНС УСПЕХА"}</span><strong>{target||displayChance!==null?chanceLabel:"—"}<small>{target||displayChance!==null?"%":""}</small></strong><p>{settled?settled==="success"?"Готово":"Не в этот раз":spinning?"Улучшение подарка":sourceGift&&target?`×${(target.price_stars/sourceGift.price_stars).toFixed(2)}`:"Выберите подарки"}</p></div>
     </div>
     <div className="upgrade-legend"><span><i/>Успех</span><span><i/>Неудача</span></div>
     <div className="upgrade-picks">
@@ -1436,7 +1437,7 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
           <div className="upgrade-picker-grid">
             {(picker==="source"?inventory.map(x=>({uid:x.uid,gift:byId.get(x.giftId)})).filter(x=>x.gift).map(x=>({id:x.uid,gift:x.gift!})):
               targets.map(g=>({id:g.id,gift:g}))).map(({id,gift})=><button key={id} className={`upgrade-picker-item ${picker==="source"&&sourceUid===id||picker==="target"&&targetId===id?"selected":""}`} onClick={()=>{
-                if(picker==="source"){setSourceUid(id);setTargetId("");}
+                resetSelection();if(picker==="source"){setSourceUid(id);setTargetId("");}
                 else setTargetId(id);
                 setPicker(null);
               }}>
@@ -1447,7 +1448,7 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
           {picker==="source"&&!inventory.length&&<div className="empty-state">В инвентаре пока нет подарков</div>}
         </div>
       </Modal>}
-      {outcome && <Modal onClose={()=>setOutcome(null)}>
+      {outcome && <Modal onClose={clearResult}>
         <div className={`upgrade-result ${outcome.success?"success":"failure"}`}>
           {outcome.success&&<ConfettiBurst/>}
           {outcome.success?<CheckCircle2 size={48}/>:<XCircle size={48}/>}
@@ -1462,7 +1463,7 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
             </div>
           </div>
           <p className={!outcome.success?"burning-caption":""}>{outcome.success?`Новый подарок добавлен в инвентарь · шанс ${Math.round(outcome.chance*100)/100}%`:`Шанс был ${Math.round(outcome.chance*100)/100}%. Исходный подарок сгорел.`}</p>
-          <Button onClick={()=>setOutcome(null)}>Продолжить</Button>
+          <Button onClick={clearResult}>Продолжить</Button>
         </div>
       </Modal>}
     </AnimatePresence>
