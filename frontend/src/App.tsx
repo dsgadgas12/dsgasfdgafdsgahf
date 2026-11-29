@@ -38,7 +38,7 @@ type CrashState = {
 type OwnedGift = { uid: string; giftId: string; acquiredAt: number };
 type Page = "games"|"leaders"|"shop"|"profile"|"cases"|"case-detail"|"free-case"|"upgrade"|"slots"|"crash"|"mines"|"admin";
 type PaymentMethod = "gram"|"stars"|"gift";
-const UI_BUILD = "20261129-deploy-09-ui";
+const UI_BUILD = "20261129-deploy-09-1-ui";
 const NAV_PAGES: Page[] = ["games","leaders","shop","profile","cases"];
 // Store only navigation preferences, never balances, inventory, credentials or payment results.
 function readUiSession():{page:Page;method:PaymentMethod;topup:boolean} {
@@ -1368,9 +1368,9 @@ function LeaderStatsSheet({row,rank,token,onClose}:{row:LeaderRow;rank:number;to
     </div>
     <div className="player-stats-card">
       <PlayerStatsRows stats={data}/>
-      {isDemo?<p className=""><span className="">Топ</span>.</p>:!stats?<p role="status">{failed?"Не удалось загрузить статистику. Повторяем запрос…":"Загрузка…"}</p>:null}
+      {isDemo?<p className="player-stats-source">Вымышленный участник · условная статистика.</p>:!stats?<p role="status">{failed?"Не удалось загрузить статистику. Повторяем запрос…":"Загрузка…"}</p>:null}
     </div>
-    {(row.gift||row.nft)&&<div className="player-stats-gift">{row.gift?<img src={row.gift.src} alt=""/>:row.nft&&<GiftImage gift={row.nft}/>}<span><small>{isDemo?"Пример подарка":"Самый дорогой NFT"}</small><b>{row.gift?.name||row.nft?.name}</b></span>{row.nft&&<StarPrice value={row.nft.price_stars}/>}</div>}
+    {(row.gift||row.nft)&&<div className="player-stats-gift">{row.gift?<img src={row.gift.src} alt=""/>:row.nft&&<GiftImage gift={row.nft}/>}<span><small>{isDemo?"Условный подарок":"Самый дорогой NFT"}</small><b>{row.gift?.name||row.nft?.name}</b></span>{row.nft&&<StarPrice value={row.nft.price_stars}/>}</div>}
     </div>
     <motion.button type="button" className="player-stats-done" whileTap={{scale:.97}} onClick={onClose}>Хорошо</motion.button>
   </div>;
@@ -1408,11 +1408,12 @@ function LeadersScreen({token,photoUrl,onSelect}:{token:string;photoUrl:string;o
     </section>
     <button type="button" className="leader-you leader-you-click" disabled={!me} onClick={()=>{if(me)onSelect({key:`user-${me.tg_id}`,name:"Вы",photo:photoUrl,total:me.spent_stars,seedIndex:null,gift:null,nft:best||null,tgId:me.tg_id},rank);}}><span className="leader-you-rank">{rank||"—"}</span><div className="leader-avatar"><span>В</span>{photoUrl&&<img src={photoUrl} alt="" onError={e=>{e.currentTarget.style.display="none";}}/>}</div><div className="leader-usercopy"><b>Вы</b>{me?<><strong><CurrencyIcon/>{fmt(me.spent_stars)} <small>потрачено</small></strong><small>{best?`${best.name} · ${fmt(best.price_stars)} ⭐`:"Нет NFT"}</small></>:<small>{failed?"Не удалось загрузить статистику":token?"Загрузка…":"Войдите через Telegram"}</small>}</div>{best?<span className="leader-won-gift" title={`${best.name} · ${fmt(best.price_stars)} ⭐`}><GiftImage gift={best}/></span>:<small>—</small>}</button>
     <div className="leader-list-heading"><b>Таблица лидеров</b><span>{seasonNames.length} позиций</span></div>
+    {rows.some(row=>row.seedIndex!==null)&&<p className="leader-fiction-notice">В списке есть вымышленные участники. Их суммы и статистика условные.</p>}
     <div className="leader-list">{rows.map((row,i)=>{
       const {key,name,total,gift,nft}=row;
       return <div key={key}><button type="button" className="leader-row season-row" aria-haspopup="dialog" onClick={()=>onSelect(row,i+1)}>
         <span className="leader-rank">{i+1}</span><span className="leader-avatar">{row.seedIndex===null&&<span>{Array.from(name)[0]?.toUpperCase()||"?"}</span>}{row.photo&&<img loading="lazy" src={row.photo} alt="" onError={e=>{e.currentTarget.style.display="none";}}/>}</span>
-        <span className="leader-usercopy"><b><span className="leader-display-name">{name}</span>{row.seedIndex!==null&&<span className="">Топ</span>}</b><strong><CurrencyIcon/>{fmt(total)}</strong></span>
+        <span className="leader-usercopy"><b><span className="leader-display-name">{name}</span></b><strong><CurrencyIcon/>{fmt(total)}</strong></span>
         <span className="leader-won-gift">{gift?<img loading="lazy" className="gift-image" src={gift.src} alt={gift.name}/>:nft?<GiftImage gift={nft}/>:<small>—</small>}</span></button>
 
       </div>;
