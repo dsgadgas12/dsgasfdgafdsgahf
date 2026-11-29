@@ -915,3 +915,70 @@ button:focus-visible,input:focus-visible,select:focus-visible {outline:2px solid
 @media (min-width:520px) {.is-games .main-content {padding-inline:16px;}.home-live-grid {gap:12px;}.home-live-card {border-radius:23px;}}
 @media (max-width:360px) {.home-live-card {border-radius:17px;}.home-live-grid {gap:7px;}}
 @media (prefers-reduced-motion:reduce) {.home-live-card {transition:none;}.home-live-media {display:none!important;}}
+
+
+/* V12: animated catalog art, independent of all case odds and purchase logic. */
+.live-case-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; align-items:start; }
+.live-case-grid .live-case-tile { position:relative; isolation:isolate; display:block; min-width:0; width:100%; aspect-ratio:1/1.035; padding:0; border:1px solid #ffffff08; border-radius:20px; overflow:hidden; background:linear-gradient(160deg,#20282b,#1b2022 72%,#15191b); box-shadow:none; text-align:left; color:#fff; transition:transform .19s cubic-bezier(.2,.8,.2,1); -webkit-tap-highlight-color:transparent; }
+.live-case-grid .live-case-tile:active {transform:scale(.975);}
+.live-case-grid .live-case-tile:focus-visible {outline:2px solid #fff; outline-offset:2px;}
+.live-case-price {position:absolute; z-index:3; left:10px; top:10px; display:flex; align-items:center; }
+.live-case-price .star-price {display:inline-flex; gap:4px; align-items:center; color:#f5f5f6; background:#14191c75; padding:4px 7px; border-radius:999px; font-size:12px; font-weight:750; font-variant-numeric:tabular-nums; line-height:1; white-space:nowrap;}
+.live-case-price .currency-icon {width:15px;height:15px;object-fit:contain;}
+.live-case-floor {position:absolute;inset:30% 0 0;z-index:-1;background:radial-gradient(ellipse at 50% 112%,var(--case-glow) 0%,transparent 68%),linear-gradient(to top,var(--case-glow),transparent 30%);opacity:.64;}
+.live-case-scene {position:absolute; display:block; width:100%; height:calc(100% - 33px); left:0; top:15px; overflow:visible; pointer-events:none;}
+.live-case-name {position:absolute;left:8px;right:8px;bottom:9px;z-index:2;display:block;text-align:center;color:#fff;font-size:12px;font-weight:720;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 5px #000b;}
+.live-case-float {transform-box:fill-box;transform-origin:center;animation:live-case-float 4.8s ease-in-out infinite;animation-play-state:paused;}
+.live-case-nft {filter:drop-shadow(0 2px 2px #1115);transform-box:fill-box;transform-origin:center;}
+.live-case-nft-0 {animation:live-case-tilt 4.8s ease-in-out infinite;animation-play-state:paused;}
+.live-case-nft-1 {animation:live-case-tilt 4.8s ease-in-out -1s infinite reverse;animation-play-state:paused;}
+.live-case-nft-2 {animation:live-case-tilt 4.8s ease-in-out -.6s infinite;animation-play-state:paused;}
+.live-case-nft-hero {animation:live-case-hero 4.8s ease-in-out infinite;animation-play-state:paused;}
+.live-case-spark {transform-box:fill-box;transform-origin:center;opacity:.38;animation:live-case-spark 4.8s ease-in-out infinite;animation-play-state:paused;}
+.live-case-spark-two {animation-delay:-2.4s;}
+.live-case-tile.is-live .live-case-float,.live-case-tile.is-live .live-case-nft,.live-case-tile.is-live .live-case-spark {animation-play-state:running;}
+.live-case-tile:nth-child(even) .live-case-float {animation-delay:-1.6s;}
+@keyframes live-case-float {0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+@keyframes live-case-tilt {0%,100%{transform:rotate(-2deg)}50%{transform:translateY(-2px) rotate(3deg)}}
+@keyframes live-case-hero {0%,100%{transform:rotate(-3deg)}50%{transform:translateY(-2px) rotate(3deg)}}
+@keyframes live-case-spark {0%,100%{opacity:.15;transform:scale(.62)}45%{opacity:.85;transform:scale(1)}70%{opacity:.25;transform:scale(.76)}}
+@media (max-width:360px) {.live-case-grid{gap:8px;}.live-case-grid .live-case-tile{border-radius:16px;}.live-case-name{font-size:11px;bottom:7px;}.live-case-price{left:6px;top:7px;}.live-case-price .star-price{font-size:11px;}.live-case-scene{top:12px;height:calc(100% - 28px);}}
+@media (prefers-reduced-motion:reduce) {.live-case-tile,.live-case-tile * {animation:none!important;transition:none!important;}}
+
+.is-cases .main-content {padding-inline:8px;}
+.is-cases .page-title {padding-inline:7px;}
+@media (min-width:520px) {.is-cases .main-content{padding-inline:16px;}.live-case-grid{gap:12px;}}
+
+
+/* V13: approved reference box shape and independent, refresh-rate-native float.
+   Price and name remain HTML so server catalog updates are always reflected. */
+.live-case-grid .live-case-tile {aspect-ratio:220/226;border:0;border-radius:20px;background:linear-gradient(180deg,#1d2326,#181d1f);}
+.live-case-floor {inset:0;background:radial-gradient(ellipse 66% 33% at 50% 110%,var(--case-glow) 0%,transparent 100%),linear-gradient(to top,var(--case-glow) -4%,transparent 24%);opacity:.48;}
+.live-case-scene {inset:0;width:100%;height:100%;overflow:hidden;}
+.live-case-price {left:8px;top:8px;}
+.live-case-price .star-price {padding:4px 7px;background:#101417c9;}
+.live-case-name {bottom:8px;font-size:12px;line-height:1.15;text-shadow:0 1px 3px #0005;}
+.live-case-float {animation:live-case-v13-float 4.8s cubic-bezier(.37,0,.63,1) infinite;animation-play-state:paused;}
+.live-case-nft {filter:none;animation:live-case-v13-gift 4.8s cubic-bezier(.37,0,.63,1) infinite;animation-play-state:paused;}
+.live-case-nft-0 {animation-delay:-.1s;}
+.live-case-nft-1 {animation-delay:-1.35s;}
+.live-case-nft-2 {animation-delay:-2.6s;}
+.live-case-nft-hero {animation-delay:-2.1s;}
+.live-case-tile:nth-child(even) .live-case-float {animation-delay:-.42s;}
+.live-case-tile:nth-child(even) .live-case-nft-0 {animation-delay:-.52s;}
+.live-case-tile:nth-child(even) .live-case-nft-1 {animation-delay:-1.77s;}
+.live-case-tile:nth-child(even) .live-case-nft-2 {animation-delay:-3.02s;}
+.live-case-tile:nth-child(even) .live-case-nft-hero {animation-delay:-2.52s;}
+.live-case-tile.is-live .live-case-float,.live-case-tile.is-live .live-case-nft {animation-play-state:running;}
+@keyframes live-case-v13-float {0%,100% {transform:translateY(-4.2px)}50% {transform:translateY(4.2px)}}
+@keyframes live-case-v13-gift {0%,100% {transform:translateY(2.6px)}50% {transform:translateY(-2.6px)}}
+@media (max-width:360px) {.live-case-grid .live-case-tile{border-radius:16px;}.live-case-name{font-size:11px;bottom:7px;}.live-case-price{left:6px;top:7px;}}
+@media (prefers-reduced-motion:reduce) {.live-case-tile,.live-case-tile * {animation:none!important;transition:none!important;}}
+
+/* V14: monochrome wordmark and reference-inspired liquid fill. */
+.brand-wordmark {display:block;color:#fff;font-size:clamp(17px,5.4vw,25px);font-weight:750;line-height:1.12;letter-spacing:-.7px;white-space:nowrap;}
+.cloude-intro {background:#131416;}
+.cloude-intro-word {position:relative;width:min(76vw,350px);line-height:0;}
+.cloude-intro-word svg {display:block;width:100%;height:auto;}
+.cloude-intro-base {fill:#303134;}
+.cloude-intro-fill {fill:#fff;}

@@ -38,7 +38,7 @@ type CrashState = {
 type OwnedGift = { uid: string; giftId: string; acquiredAt: number };
 type Page = "games"|"leaders"|"shop"|"profile"|"cases"|"case-detail"|"free-case"|"upgrade"|"slots"|"crash"|"mines"|"admin";
 type PaymentMethod = "gram"|"stars"|"gift";
-const UI_BUILD = "20261129-deploy-11-ui";
+const UI_BUILD = "20261129-deploy-14-ui";
 const NAV_PAGES: Page[] = ["games","leaders","shop","profile","cases"];
 // Store only navigation preferences, never balances, inventory, credentials or payment results.
 function readUiSession():{page:Page;method:PaymentMethod;topup:boolean} {
@@ -271,11 +271,8 @@ function Modal({children,onClose,title="CloudeGift",className=""}:{children:Reac
 export default function App() {
   const [catalog,setCatalog]=useState<Catalog>(emptyCatalog);
   const {gifts,byId}=catalog;
-  const [introVisible,setIntroVisible]=useState(()=>{try{return !sessionStorage.getItem("cg_intro_seen");}catch{return true;}});
-  const finishIntro=React.useCallback(()=>{
-    try{sessionStorage.setItem("cg_intro_seen","1");}catch{}
-    setIntroVisible(false);
-  },[]);
+  const [introVisible,setIntroVisible]=useState(true);
+  const finishIntro=React.useCallback(()=>setIntroVisible(false),[]);
   const [initialUi]=useState(readUiSession);
   const [page,setPage]=useState<Page>(initialUi.page);
   const [menuOpen,setMenuOpen]=useState(false);
@@ -772,17 +769,17 @@ export default function App() {
     ).sort((a,b)=>sort==="asc"?a.price_stars-b.price_stars:b.price_stars-a.price_stars);
   },[gifts,search,sort,rarityFilter,shopCategory]);
 
-  if(authStatus==="checking" || (authStatus==="ready" && introVisible)){
+  if(introVisible || authStatus==="checking"){
     return <IntroSplash onDone={finishIntro} loop={!introVisible && authStatus==="checking"}/>;
   }
   if(authStatus!=="ready"){
     return <div className="app-shell auth-gate">
       <header className="topbar auth-topbar">
-        <img className="brand-logo" src="/assets/cloudegift-logo.png" alt="CloudeGift" />
+        <span className="brand-wordmark">Cloude Case</span>
       </header>
       <main className="auth-gate-content">
         <div className="auth-gate-card">
-          <h1>{authStatus==="telegram_required"?"Откройте CloudeGift в Telegram":"Не удалось войти"}</h1>
+          <h1>{authStatus==="telegram_required"?"Откройте Cloude Case в Telegram":"Не удалось войти"}</h1>
           <p>{authStatus==="telegram_required"?"Баланс, инвентарь и игровые действия доступны только после проверки Telegram-профиля. Откройте приложение через кнопку бота.":authError||"Проверьте настройки бота и попробуйте открыть приложение ещё раз."}</p>
           {authStatus==="error"&&<button type="button" className="btn btn-primary" onClick={()=>window.location.reload()}>Повторить вход</button>}
         </div>
@@ -802,10 +799,10 @@ export default function App() {
     openTelegramUrl("https://t.me/CloudeCaseNews");
   };
 
-  return <CatalogContext.Provider value={catalog}><MotionConfig reducedMotion="user"><div data-ui-build={UI_BUILD} className={`app-shell ${page==="profile"?"is-profile":page==="games"?"is-games":""}`}>
+  return <CatalogContext.Provider value={catalog}><MotionConfig reducedMotion="user"><div data-ui-build={UI_BUILD} className={`app-shell ${page==="profile"?"is-profile":page==="games"?"is-games":page==="cases"?"is-cases":""}`}>
     <header className="topbar">
-      <button className="brand" type="button" aria-label="CloudeGift — на главную" onClick={()=>goRoot("games")}>
-        <img className="brand-logo" src="/assets/cloudegift-logo.png" alt="CloudeGift" />
+      <button className="brand" type="button" aria-label="Cloude Case — на главную" onClick={()=>goRoot("games")}>
+        <span className="brand-wordmark">Cloude Case</span>
       </button>
       <button
         className="balance-pill header-balance"
@@ -1010,9 +1007,46 @@ export default function App() {
 }
 
 function IntroSplash({onDone,loop}:{onDone:()=>void;loop:boolean}) {
+  const fillRect=useRef<SVGRectElement|null>(null);
+  // SVG coordinates, not CSS clip-path; keep the two paths perfectly aligned.
   const reduced=useReducedMotion();
-  useEffect(()=>{const timer=window.setTimeout(onDone,reduced?0:450);return()=>window.clearTimeout(timer);},[onDone,reduced]);
-  return <div className="intro-splash" role="status" aria-label="Загрузка CloudeGift"><motion.img src="/assets/cloudegift-logo.png" alt="CloudeGift" initial={{opacity:reduced?1:0,scale:reduced?1:.97}} animate={{opacity:1,scale:1}} transition={{duration:.3}}/></div>;
+  useEffect(()=>{
+    const rect=fillRect.current;
+    if(!rect)return;
+    const H=95.14;
+    const paint=(fraction:number)=>{
+      const height=H*Math.max(0,Math.min(1,fraction));
+      rect.setAttribute("y",String(H-height));
+      rect.setAttribute("height",String(height));
+    };
+    if(loop){paint(1);return;}
+    paint(0);
+    // Even on a fast connection the fill must finish before the menu opens.
+    // Cap large time jumps after backgrounding so no visible stage is skipped.
+    const delay=reduced?60:120,duration=reduced?750:1550,hold=220;
+    let elapsed=0,previous:number|null=null,frame=0,cancelled=false;
+    const step=(now:number)=>{
+      if(cancelled)return;
+      if(previous!==null && !document.hidden)elapsed+=Math.min(50,Math.max(0,now-previous));
+      previous=now;
+      const progress=Math.max(0,Math.min(1,(elapsed-delay)/duration));
+      paint(progress);
+      if(elapsed>=delay+duration+hold){onDone();return;}
+      frame=requestAnimationFrame(step);
+    };
+    frame=requestAnimationFrame(step);
+    return()=>{cancelled=true;cancelAnimationFrame(frame);};
+  },[onDone,loop,reduced]);
+  const outline="M26.25 91.14Q16.3 91.14 10.65 84.07Q5.0 77.01 5.0 65.37Q5.0 57.34 6.64 49.21Q8.28 41.07 11.39 33.67Q14.49 26.26 18.9 20.5Q23.31 14.74 29.02 11.4Q34.72 8.07 41.5 8.07Q46.48 8.07 51.68 9.88Q56.87 11.69 60.38 14.51L51.9 28.75Q46.7 24.57 42.3 24.57Q38.68 24.57 35.91 27.68Q33.14 30.78 31.05 35.7Q28.96 40.62 27.66 46.1Q26.36 51.58 25.68 56.5Q25.0 61.41 25.0 64.35Q25.0 69.78 26.59 72.09Q28.17 74.41 31.45 74.41Q34.61 74.41 38.06 73.17Q41.5 71.92 45.01 70.11L44.89 86.84Q40.71 88.99 35.85 90.06Q30.99 91.14 26.25 91.14ZM52.24 89.89 70.55 4.0H88.63L70.44 89.89ZM103.32 91.02Q94.06 91.02 88.91 85.26Q83.77 79.49 83.77 69.55Q83.77 64.69 84.79 58.87Q85.81 53.05 88.01 47.29Q90.21 41.52 93.83 36.77Q97.45 32.03 102.48 29.15Q107.51 26.26 114.29 26.26Q123.33 26.26 128.36 32.14Q133.39 38.02 133.39 47.74Q133.39 52.94 132.31 58.87Q131.24 64.8 128.98 70.51Q126.72 76.22 123.22 80.85Q119.71 85.48 114.74 88.25Q109.77 91.02 103.32 91.02ZM105.47 75.77Q107.62 75.77 109.37 72.71Q111.12 69.66 112.42 65.14Q113.72 60.62 114.46 55.87Q115.19 51.13 115.19 47.74Q115.19 41.52 111.8 41.52Q109.65 41.52 107.84 44.57Q106.04 47.62 104.68 52.2Q103.32 56.78 102.65 61.53Q101.97 66.27 101.97 69.66Q101.97 75.77 105.47 75.77ZM150.57 91.02Q144.01 91.02 140.62 87.07Q137.23 83.11 137.23 76.44Q137.23 74.52 137.51 72.09Q137.79 69.66 138.25 67.18L146.61 27.39H164.69L157.46 62.09Q157.01 64.58 156.67 66.89Q156.33 69.21 156.33 70.79Q156.33 74.75 159.04 74.75Q161.75 74.75 163.56 70.28Q165.37 65.82 166.73 59.49L173.62 27.39H191.7L178.48 89.89H164.01L164.24 82.66H163.9Q161.19 86.5 157.85 88.76Q154.52 91.02 150.57 91.02ZM204.02 91.02Q198.14 91.02 194.75 85.99Q191.36 80.96 191.36 72.37Q191.36 67.85 192.27 61.86Q193.17 55.87 195.04 49.66Q196.9 43.44 199.73 38.13Q202.55 32.82 206.28 29.54Q210.01 26.26 214.65 26.26Q218.49 26.26 221.77 27.85Q225.04 29.43 226.85 33.38H227.19Q227.53 30.11 227.87 27.51Q228.21 24.91 228.55 23.44L232.73 4.0H250.81L232.5 89.89H217.81L217.36 83.45H216.91Q213.74 87.07 211.03 89.04Q208.32 91.02 204.02 91.02ZM212.27 75.77Q214.65 75.77 216.57 72.71Q218.49 69.66 219.84 65.09Q221.2 60.51 221.93 55.82Q222.67 51.13 222.67 47.96Q222.67 41.97 219.51 41.97Q217.7 41.97 216.17 44.29Q214.65 46.61 213.52 50.11Q212.39 53.61 211.59 57.51Q210.8 61.41 210.41 64.69Q210.01 67.97 210.01 69.55Q210.01 75.77 212.27 75.77ZM266.18 91.02Q256.8 91.02 251.38 85.43Q245.95 79.83 245.95 70.11Q245.95 62.77 247.7 55.14Q249.45 47.51 253.18 40.96Q256.91 34.4 262.9 30.39Q268.89 26.38 277.37 26.38Q285.17 26.38 290.08 30.73Q295.0 35.08 295.0 42.43Q295.0 50.0 291.21 54.91Q287.43 59.83 280.7 62.15Q273.98 64.46 265.16 64.46H264.03Q263.69 66.27 263.69 68.19Q263.69 72.71 265.39 74.58Q267.08 76.44 270.48 76.44Q274.43 76.44 277.77 75.48Q281.1 74.52 285.62 71.92V85.37Q280.65 88.65 275.84 89.84Q271.04 91.02 266.18 91.02ZM266.97 51.58Q273.98 51.58 276.24 49.55Q278.5 47.51 278.5 44.35Q278.5 42.65 277.37 41.58Q276.24 40.5 274.66 40.5Q272.51 40.5 270.42 43.1Q268.33 45.7 266.75 51.58Z";
+  return <div className="intro-splash cloude-intro" role="status" aria-label="Загрузка Cloude Case">
+    <div className="cloude-intro-word" aria-hidden="true">
+      <svg viewBox="0 0 300 95.14" xmlns="http://www.w3.org/2000/svg">
+        <defs><clipPath id="cloude-intro-reveal" clipPathUnits="userSpaceOnUse"><rect ref={fillRect} x="0" y="95.14" width="300" height="0"/></clipPath></defs>
+        <path className="cloude-intro-base" d={outline}/>
+        <path className="cloude-intro-fill" d={outline} clipPath="url(#cloude-intro-reveal)"/>
+      </svg>
+    </div>
+  </div>;
 }
 
 function LiveFeed({items}:{items:any[]}) {
@@ -1054,6 +1088,7 @@ function LiveHomeCard({asset,title,onClick,soon=false}:{asset:string;title:strin
   const reduced=useReducedMotion();
   const [playing,setPlaying]=useState(false);
   const base=`/assets/menu-live/${asset}`;
+  const version=asset==="tasks"?"?v=14":"";
   useEffect(()=>{
     const video=videoRef.current;
     if(!video||reduced)return;
@@ -1070,8 +1105,8 @@ function LiveHomeCard({asset,title,onClick,soon=false}:{asset:string;title:strin
     return()=>{active=false;observer?.disconnect();document.removeEventListener("visibilitychange",sync);video.pause();};
   },[asset,reduced]);
   return <button type="button" className={`home-live-card home-live-${asset}`} onClick={onClick} disabled={soon} aria-label={soon?`${title} — скоро`:title}>
-    <img className="home-live-poster" src={`${base}.webp`} alt="" decoding="async"/>
-    {!reduced&&<video ref={videoRef} className={playing?"home-live-media is-playing":"home-live-media"} src={`${base}.mp4`} poster={`${base}.webp`} muted loop playsInline preload="none" aria-hidden="true" disablePictureInPicture onPlaying={()=>setPlaying(true)} onError={()=>setPlaying(false)}/>}
+    <img className="home-live-poster" src={`${base}.webp${version}`} alt="" decoding="async"/>
+    {!reduced&&<video ref={videoRef} className={playing?"home-live-media is-playing":"home-live-media"} src={`${base}.mp4${version}`} poster={`${base}.webp${version}`} muted loop playsInline preload="none" aria-hidden="true" disablePictureInPicture onPlaying={()=>setPlaying(true)} onError={()=>setPlaying(false)}/>}
     {soon&&<span className="home-live-soon">Скоро</span>}
   </button>;
 }
@@ -1225,26 +1260,96 @@ function CasesScreen({onChoose}:{onChoose:(c:CaseItem)=>void}) {
   const {cases}=React.useContext(CatalogContext);
   return <div className="page-stack">
     <div className="page-title"><h1>Кейсы</h1><p>Подарки и Stars в каждом кейсе</p></div>
-    <div className="case-grid">{cases.map(c=><CaseCard key={c.id} c={c} onClick={()=>onChoose(c)}/>)}</div>
+    <div className="case-grid live-case-grid">{cases.map(c=><CaseCard key={c.id} c={c} onClick={()=>onChoose(c)}/>)}</div>
   </div>;
+}
+// Decorative artwork only; every NFT shown comes from the actual case catalog.
+const caseArt: Record<string,{colors:string[];gifts:string[]}> = {
+  cloud:{colors:["#d9f0ff","#6dccff","#168de0","#1767b8","#168be8"],gifts:["astralshard-1","genielamp-1","iongem-1","moonpendant-1"]},
+  winter:{colors:["#e1fbff","#7ee5ee","#28b7ce","#168398","#21b6cf"],gifts:["santahat-1","jinglebells-1","snowmittens-1","snowglobe-1"]},
+  halloween:{colors:["#fff0c8","#ffb45c","#f47929","#c54c17","#f4812b"],gifts:["madpumpkin-1","electricskull-1","witchhat-1","scaredcat-1"]},
+  spring:{colors:["#e2ffed","#85dfb3","#38b785","#20825c","#35bd88"],gifts:["eternalrose-1","cloverpin-1","lushbouquet-1","rarebird-1"]},
+  summer:{colors:["#fff7cd","#ffe47b","#e9b42a","#af7a14","#e9c32f"],gifts:["poolfloat-1","jollychimp-1","vicecream-1","perfumebottle-1"]},
+  love:{colors:["#ffe1ec","#ff9cbd","#e54b83","#ac2b5b","#e7528a"],gifts:["eternalrose-1","diamondring-1","cupidcharm-1","trappedheart-1"]},
+  techno:{colors:["#dee8ff","#91aaff","#526ede","#3846a7","#5c78eb"],gifts:["recordplayer-1","tamagadget-1","lightsword-1","durovsglasses-1"]},
+  vip:{colors:["#fff3c9","#f2ca73","#c79435","#92601d","#d5a448"],gifts:["gemsignet-1","diamondring-1","lootbag-1","preciouspeach-1"]},
+  mythic:{colors:["#f3e5ff","#c6a0f4","#965ed5","#6741a4","#a06bed"],gifts:["astralshard-1","magicpotion-1","heroichelmet-1","mythmask-1"]},
+  durov:{colors:["#e6ffd5","#a5e45a","#5dbb24","#328b23","#56ba2d"],gifts:["swisswatch-1","durovsglasses-1","lootbag-1","durovscap-1"]},
+};
+// Alpha bounds from original catalog PNGs; no model redrawing or changed gift data.
+const caseModelBounds: Record<string,number[]> = {"assets/gifts/durovscap-1/model.png":[512,512,32,94,441,319],"assets/gifts/preciouspeach-1/model.png":[512,512,71,37,365,448],"assets/gifts/scaredcat-1/model.png":[512,512,7,3,505,506],"assets/gifts/heroichelmet-1/model.png":[512,512,82,21,365,469],"assets/gifts/astralshard-1/model.png":[512,512,1,1,511,511],"assets/gifts/lootbag-1/model.png":[512,512,26,10,460,492],"assets/gifts/nailbracelet-1/model.png":[512,512,38,41,430,435],"assets/gifts/westsidesign-1/model.png":[512,512,78,17,320,478],"assets/gifts/durovsglasses-1/model.png":[512,512,31,59,443,390],"assets/gifts/mightyarm-1/model.png":[512,512,30,9,419,491],"assets/gifts/perfumebottle-1/model.png":[512,512,125,24,262,461],"assets/gifts/lowrider-1/model.png":[512,512,1,3,510,504],"assets/gifts/iongem-1/model.png":[512,512,20,24,463,478],"assets/gifts/artisanbrick-1/model.png":[512,512,1,90,511,422],"assets/gifts/minioscar-1/model.png":[512,512,166,21,187,462],"assets/gifts/gemsignet-1/model.png":[512,512,69,28,378,460],"assets/gifts/swisswatch-1/model.png":[512,512,121,15,303,484],"assets/gifts/magicpotion-1/model.png":[512,512,13,2,484,504],"assets/gifts/kissedfrog-1/model.png":[512,512,3,76,506,393],"assets/gifts/sharptongue-1/model.png":[512,512,1,56,510,400],"assets/gifts/bondedring-1/model.png":[512,512,48,25,418,473],"assets/gifts/vintagecigar-1/model.png":[512,512,2,19,497,390],"assets/gifts/voodoodoll-1/model.png":[512,512,5,20,496,480],"assets/gifts/nekohelmet-1/model.png":[512,512,64,25,384,462],"assets/gifts/diamondring-1/model.png":[512,512,72,6,371,498],"assets/gifts/signetring-1/model.png":[512,512,39,65,435,372],"assets/gifts/toybear-1/model.png":[512,512,19,5,476,502],"assets/gifts/genielamp-1/model.png":[512,512,2,31,498,430],"assets/gifts/electricskull-1/model.png":[512,512,19,58,461,428],"assets/gifts/eternalrose-1/model.png":[512,512,111,2,291,507],"assets/gifts/rarebird-1/model.png":[512,512,17,5,478,499],"assets/gifts/khabibspapakha-1/model.png":[512,512,48,76,407,419],"assets/gifts/blingbinky-1/model.png":[512,512,71,40,380,433],"assets/gifts/cupidcharm-1/model.png":[512,512,0,5,508,503],"assets/gifts/skystilettos-1/model.png":[512,512,48,70,461,402],"assets/gifts/ufcstrike-1/model.png":[512,512,116,15,295,493],"assets/gifts/trappedheart-1/model.png":[512,512,0,0,512,504],"assets/gifts/ionicdryer-1/model.png":[512,512,28,27,460,461],"assets/gifts/snoopcigar-1/model.png":[512,512,7,0,498,438],"assets/gifts/lovepotion-1/model.png":[512,512,63,21,385,465],"assets/gifts/luckylocket-1/model.png":[512,512,12,48,480,459],"assets/gifts/recordplayer-1/model.png":[512,512,15,65,472,396],"assets/gifts/valentinebox-1/model.png":[512,512,9,0,468,509],"assets/gifts/crystalball-1/model.png":[512,512,7,8,483,502],"assets/gifts/skullflower-1/model.png":[512,512,12,30,482,461],"assets/gifts/flyingbroom-1/model.png":[512,512,15,13,478,484],"assets/gifts/madpumpkin-1/model.png":[512,512,16,19,471,486],"assets/gifts/lovecandle-1/model.png":[512,512,29,10,435,450],"assets/gifts/sakuraflower-1/model.png":[512,512,39,35,434,434],"assets/gifts/jinglebells-1/model.png":[512,512,4,9,498,467],"assets/gifts/tophat-1/model.png":[512,512,13,61,486,384],"assets/gifts/hangingstar-1/model.png":[512,512,47,2,397,496],"assets/gifts/jellybunny-1/model.png":[512,512,27,75,460,357],"assets/gifts/sleighbell-1/model.png":[512,512,59,41,358,421],"assets/gifts/berrybox-1/model.png":[512,512,4,43,503,443],"assets/gifts/bunnymuffin-1/model.png":[512,512,61,18,390,473],"assets/gifts/snowmittens-1/model.png":[512,512,33,22,427,468],"assets/gifts/evileye-1/model.png":[512,512,8,8,491,494],"assets/gifts/jollychimp-1/model.png":[512,512,3,13,492,494],"assets/gifts/finepen-1/model.png":[512,512,53,59,402,397],"assets/gifts/joyfulbundle-1/model.png":[512,512,10,8,488,493],"assets/gifts/santahat-1/model.png":[512,512,22,92,486,340],"assets/gifts/mythmask-1/model.png":[512,512,93,49,361,384],"assets/gifts/snowglobe-1/model.png":[512,512,73,47,373,418],"assets/gifts/spyagaric-1/model.png":[512,512,59,6,381,505],"assets/gifts/surgeboard-1/model.png":[512,512,11,43,486,438],"assets/gifts/moonpendant-1/model.png":[512,512,100,6,315,488],"assets/gifts/lightsword-1/model.png":[512,512,36,15,434,461],"assets/gifts/inputkey-1/model.png":[512,512,25,46,460,422],"assets/gifts/eternalcandle-1/model.png":[512,512,8,7,489,503],"assets/gifts/faithamulet-1/model.png":[512,512,5,1,481,511],"assets/gifts/swagbag-1/model.png":[512,512,40,6,429,493],"assets/gifts/libertyfigure-1/model.png":[512,512,68,4,372,506],"assets/gifts/snoopdogg-1/model.png":[512,512,62,44,379,468],"assets/gifts/springbasket-1/model.png":[512,512,34,43,459,460],"assets/gifts/bowtie-1/model.png":[512,512,1,114,510,299],"assets/gifts/deskcalendar-1/model.png":[512,512,8,17,492,489],"assets/gifts/lushbouquet-1/model.png":[512,512,10,36,495,476],"assets/gifts/witchhat-1/model.png":[512,512,3,6,506,502],"assets/gifts/cookieheart-1/model.png":[512,512,11,29,483,464],"assets/gifts/restlessjar-1/model.png":[512,512,106,53,301,457],"assets/gifts/cloverpin-1/model.png":[512,512,25,26,457,461],"assets/gifts/stellarrocket-1/model.png":[512,512,19,17,480,480],"assets/gifts/hexpot-1/model.png":[512,512,21,14,468,485],"assets/gifts/homemadecake-1/model.png":[512,512,5,2,503,509],"assets/gifts/winterwreath-1/model.png":[512,512,22,39,474,450],"assets/gifts/moussecake-1/model.png":[512,512,57,3,397,498],"assets/gifts/prettyposy-1/model.png":[512,512,11,8,492,495],"assets/gifts/partysparkler-1/model.png":[512,512,23,0,435,463],"assets/gifts/gingercookie-1/model.png":[512,512,26,14,459,480],"assets/gifts/spicedwine-1/model.png":[512,512,132,18,288,463],"assets/gifts/bdaycandle-1/model.png":[512,512,6,59,502,452],"assets/gifts/starnotepad-1/model.png":[512,512,12,41,420,436],"assets/gifts/holidaydrink-1/model.png":[512,512,42,14,430,471],"assets/gifts/timelessbook-1/model.png":[512,512,22,18,457,482],"assets/gifts/tamagadget-1/model.png":[512,512,32,29,461,473],"assets/gifts/moneypot-1/model.png":[512,512,9,27,496,482],"assets/gifts/freshsocks-1/model.png":[512,512,4,25,497,475],"assets/gifts/moodpack-1/model.png":[512,512,42,36,390,464],"assets/gifts/jesterhat-1/model.png":[512,512,4,66,505,355],"assets/gifts/hypnolollipop-1/model.png":[512,512,52,12,404,488],"assets/gifts/jackinthebox-1/model.png":[512,512,1,33,505,474],"assets/gifts/victorymedal-1/model.png":[512,512,21,7,475,474],"assets/gifts/happybrownie-1/model.png":[512,512,58,88,415,411],"assets/gifts/petsnake-1/model.png":[512,512,35,16,471,485],"assets/gifts/snakebox-1/model.png":[512,512,39,56,439,454],"assets/gifts/icecream-1/model.png":[512,512,78,26,387,479],"assets/gifts/candycane-1/model.png":[512,512,48,16,428,472],"assets/gifts/easteregg-1/model.png":[512,512,22,36,487,456],"assets/gifts/xmasstocking-1/model.png":[512,512,16,41,486,432],"assets/gifts/lolpop-1/model.png":[512,512,30,30,433,424],"assets/gifts/bigyear-1/model.png":[512,512,23,8,473,495],"assets/gifts/instantramen-1/model.png":[512,512,51,14,454,483],"assets/gifts/poolfloat-1/model.png":[512,512,13,64,490,383],"assets/gifts/vicecream-1/model.png":[512,512,29,15,432,491],"assets/gifts/whipcupcake-1/model.png":[512,512,57,5,399,491],"assets/gifts/chillflame-1/model.png":[512,512,43,11,369,499],"assets/gifts/lunarsnake-1/model.png":[512,512,17,32,483,465]};
+function CaseModel({gift,cx,cy,size,index}:{gift:GiftItem;cx:number;cy:number;size:number;index:number}) {
+  const b=caseModelBounds[gift.image||""];
+  return <g className={`live-case-nft ${index===3?"live-case-nft-hero":`live-case-nft-${index}`}`}>
+    {b?<svg x={cx-size/2} y={cy-size/2} width={size} height={size} viewBox={`${b[2]} ${b[3]} ${b[4]} ${b[5]}`} preserveAspectRatio="xMidYMid meet" overflow="hidden">
+      <image href={imageSrc(gift)} x="0" y="0" width={b[0]} height={b[1]}/>
+    </svg>:<image href={imageSrc(gift)} x={cx-size/2} y={cy-size/2} width={size} height={size} preserveAspectRatio="xMidYMid meet"/>}
+  </g>;
 }
 function CaseCard({c,onClick}:{c:CaseItem;onClick:()=>void}) {
   const {byId}=React.useContext(CatalogContext);
-  if(c.id==="free-case")return <button className="case-card free-art-card" onClick={()=>{tap();onClick();}} aria-label="Бесплатный кейс"><img src="/assets/banners/free-case.png" alt="Бесплатный кейс" loading="lazy"/></button>;
-  const preview=c.items.filter(x=>!isStarPrize(x)).slice(0,3).map(x=>byId.get(x.gift_id)).filter(Boolean) as GiftItem[];
-  return <button className={`case-card theme-${c.theme} ${c.id==="free-case"?"case-card-free":""} ${c.banner?"has-banner":""}`} onClick={()=>{tap();onClick();}}>
-    {c.banner ? <div className="case-banner-art">
-      <img src={`/${c.banner}`} alt={c.name} loading="lazy"/>
-      <div className="case-banner-price">{c.price_stars===0?<span className="free-case-card-price">БЕСПЛАТНО</span>:<StarPrice value={c.price_stars}/>}</div>
-    </div> : <>
-      <div className="case-scene">
-        <div className="case-orb"/>
-        <div className="case-gifts">{preview.map((g,i)=><GiftImage key={g.id} gift={g} className={`case-gift gift-pos-${i}`}/>)}</div>
-        <div className="case-chest"><Package size={33}/><span>CG</span></div>
-        <span className="case-scene-glint"/>
-      </div>
-      <div className="case-card-info"><b>{c.name}</b>{c.price_stars===0?<span className="free-case-card-price">БЕСПЛАТНО</span>:<StarPrice value={c.price_stars}/>}</div>
-    </>}
+  const cardRef=useRef<HTMLButtonElement>(null);
+  const paintId=React.useId().replace(/:/g,"");
+  const [visible,setVisible]=useState(false);
+  const reduced=useReducedMotion();
+  const free=c.id==="free-case";
+  useEffect(()=>{
+    const el=cardRef.current;if(!el||free||reduced)return;
+    let inView=typeof IntersectionObserver==="undefined";
+    const sync=()=>setVisible(inView&&!document.hidden);
+    const observer=typeof IntersectionObserver!=="undefined"?new IntersectionObserver(entries=>{inView=!!entries[0]?.isIntersecting;sync();},{threshold:.08}):null;
+    if(observer)observer.observe(el);else sync();
+    document.addEventListener("visibilitychange",sync);
+    return()=>{observer?.disconnect();document.removeEventListener("visibilitychange",sync);};
+  },[free,reduced]);
+  if(free)return <button className="case-card free-art-card" onClick={()=>{tap();onClick();}} aria-label="Бесплатный кейс"><img src="/assets/banners/free-case.png" alt="Бесплатный кейс" loading="lazy"/></button>;
+  const art=caseArt[c.theme]||caseArt.cloud;
+  const actual=c.items.filter(p=>!isStarPrize(p)).map(p=>byId.get(p.gift_id)).filter((g):g is GiftItem=>!!g?.image);
+  const actualIds=new Set(actual.map(g=>g.id));
+  const chosen=[...new Set([...art.gifts.filter(id=>actualIds.has(id)),...actual.map(g=>g.id)])].slice(0,4).map(id=>byId.get(id)!);
+  const [light,top,face,side,glow]=art.colors;
+  const style={"--case-light":light,"--case-top":top,"--case-face":face,"--case-side":side,"--case-glow":glow} as React.CSSProperties;
+  const positions=[[65,104,64],[104,94,74],[139,108,65]];
+  return <button ref={cardRef} type="button" className={`case-card live-case-tile${visible&&!reduced?" is-live":""}`} style={style} onClick={()=>{tap();onClick();}} aria-label={`${c.name}, ${fmt(c.price_stars)} звёзд`}>
+    <div className="live-case-price"><StarPrice value={c.price_stars}/></div>
+    <div className="live-case-floor" aria-hidden="true"/>
+    <svg className="live-case-scene" viewBox="0 0 220 226" aria-hidden="true" focusable="false">
+      <defs>
+        <linearGradient id={`${paintId}-front`} x1="0" y1="0" x2=".85" y2="1"><stop stopColor="var(--case-top)"/><stop offset=".8" stopColor="var(--case-face)"/></linearGradient>
+        <linearGradient id={`${paintId}-side`} x1="0" y1="0" x2="1" y2="1"><stop stopColor="var(--case-face)"/><stop offset="1" stopColor="var(--case-side)"/></linearGradient>
+        <linearGradient id={`${paintId}-lid`} x1="0" y1="0" x2=".95" y2="1"><stop stopColor="var(--case-top)"/><stop offset="1" stopColor="var(--case-face)"/></linearGradient>
+        <linearGradient id={`${paintId}-lip`} x1="0" y1="0" x2="1" y2="1"><stop stopColor="var(--case-light)"/><stop offset="1" stopColor="var(--case-top)"/></linearGradient>
+        <linearGradient id={`${paintId}-inside`} x1="0" y1="0" x2=".65" y2="1"><stop stopColor="var(--case-side)"/><stop offset="1" stopColor="#15232a"/></linearGradient>
+        <radialGradient id={`${paintId}-shadow`}><stop stopColor="#000" stopOpacity=".33"/><stop offset="1" stopColor="#000" stopOpacity="0"/></radialGradient>
+      </defs>
+      <ellipse cx="110.5" cy="179.5" rx="87" ry="17" fill={`url(#${paintId}-shadow)`}/>
+      <g className="live-case-float">
+        <g className="live-case-lid">
+          <path d="M98 65 L181 87 L198 148 L115 126 Z" fill={`url(#${paintId}-lid)`}/>
+          <path d="M98 65 L104 61 L187 83 L181 87 Z" fill={`url(#${paintId}-lip)`}/>
+          <path d="M181 87 L187 83 L204 144 L198 148 Z" fill="var(--case-side)"/>
+          <path d="M98 65 L181 87 L198 148 L115 126 Z" fill="none" stroke="var(--case-light)" strokeWidth="2.1" strokeLinejoin="round"/>
+          <path d="M104 61 L187 83 L204 144" fill="none" stroke="var(--case-light)" strokeOpacity=".88" strokeWidth="1.15" strokeLinejoin="round"/>
+        </g>
+        <path d="M34 123 L99 92 L175 115 L108 147 Z" fill="var(--case-side)"/>
+        <path d="M38 123 L100 96 L170 115 L108 142 Z" fill={`url(#${paintId}-inside)`}/>
+        <path d="M38 123 L100 96 L100 108 L48 133 Z" fill="var(--case-face)" opacity=".8"/>
+        <path d="M100 96 L170 115 L157 125 L100 108 Z" fill="var(--case-side)"/>
+        <path d="M34 123 L99 92 L100 96 L38 123 Z" fill="var(--case-light)"/>
+        <path d="M99 92 L175 115 L170 115 L100 96 Z" fill="var(--case-top)"/>
+        {chosen.slice(0,3).map((g,i)=><CaseModel key={g.id} gift={g} cx={positions[i][0]} cy={positions[i][1]} size={positions[i][2]} index={i}/>)}
+        <path d="M34 123 L108 147 L108 189 L34 165 Z" fill={`url(#${paintId}-front)`}/>
+        <path d="M108 147 L175 115 L175 157 L108 189 Z" fill={`url(#${paintId}-side)`}/>
+        <path d="M34 123 L38 123 L108 142 L108 147 Z" fill="var(--case-light)"/>
+        <path d="M108 142 L170 115 L175 115 L108 147 Z" fill="var(--case-light)" opacity=".9"/>
+        <path d="M34 123 L108 147 L175 115" fill="none" stroke="var(--case-light)" strokeWidth="1.5" strokeLinejoin="round"/>
+        <path d="M34 123 L34 165 M108 147 L108 189" fill="none" stroke="var(--case-light)" strokeOpacity=".86" strokeWidth="1.55"/>
+        <path d="M34 165 L108 189 L175 157" fill="none" stroke="var(--case-side)" strokeOpacity=".4" strokeWidth=".7"/>
+        <path className="live-case-cloud" transform="matrix(1 .324 0 1 57 143)" d="M6.5 15.8 C2.9 15.8 0 13 0 9.5 C0 6 3.1 3.2 6.6 3.6 C8 1.2 10.8 0 13.7 0 C18 0 21.3 2.8 22 6.3 C25.5 5.7 28 8 28 11 C28 13.7 25.9 15.8 22.8 15.8 Z" fill="#fff"/>
+        {chosen[3]&&<CaseModel gift={chosen[3]} cx={164} cy={151} size={78} index={3}/>}
+      </g>
+    </svg>
+    <span className="live-case-name">{c.name}</span>
   </button>;
 }
 function CaseDetail({c,opening,roulettePrizes,rouletteFastMode,openCount,fastMode,onFastModeChange,onCountChange,freeCaseRemainingMs,onOpen,onRouletteComplete}:{c:CaseItem;opening:boolean;roulettePrizes:CasePrize[]|null;rouletteFastMode:boolean;openCount:number;fastMode:boolean;onFastModeChange:(value:boolean)=>void;onCountChange:(count:number)=>void;freeCaseRemainingMs:number;onOpen:(fast:boolean)=>void;onRouletteComplete:()=>void}) {
@@ -1438,11 +1543,11 @@ function LeaderStatsSheet({row,rank,token,onClose}:{row:LeaderRow;rank:number;to
       <span className="player-stats-rank">{rank?`Место #${rank}`:"Вне топа"}</span>
     </div>
     <div className="player-stats-card">
-      <div className="player-stats-title"><h3>Статистика</h3>{isDemo&&<span>Статистика</span>}</div>
+      <div className="player-stats-title"><h3>Статистика</h3>{isDemo&&<span>Условные данные</span>}</div>
       <PlayerStatsRows stats={data}/>
       {!isDemo&&!stats?<p role="status">{failed?"Не удалось загрузить статистику. Повторяем запрос…":"Загрузка…"}</p>:null}
     </div>
-    {(row.gift||row.nft)&&<div className="player-stats-gift">{row.gift?<img src={row.gift.src} alt=""/>:row.nft&&<GiftImage gift={row.nft}/>}<span><small>{isDemo?"Условный подарок":"Самый дорогой NFT"}</small><b>{row.gift?.name||row.nft?.name}</b></span>{row.nft&&<StarPrice value={row.nft.price_stars}/>}</div>}
+    {(row.gift||row.nft)&&<div className="player-stats-gift">{row.gift?<img src={row.gift.src} alt=""/>:row.nft&&<GiftImage gift={row.nft}/>}<span><small>{isDemo?"Подарок":"Самый дорогой NFT"}</small><b>{row.gift?.name||row.nft?.name}</b></span>{row.nft&&<StarPrice value={row.nft.price_stars}/>}</div>}
     </div>
     <motion.button type="button" className="player-stats-done" whileTap={{scale:.97}} onClick={onClose}>Хорошо</motion.button>
   </div>;
