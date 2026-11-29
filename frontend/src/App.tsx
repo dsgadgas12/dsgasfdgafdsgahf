@@ -1079,8 +1079,7 @@ function GamesHome({onOpen}:{onOpen:(p:Page)=>void;onToast:(s:string)=>void}) {
   return <div className="page-stack home-games home-live-menu" aria-label="Игры">
     <div className="home-live-grid">
       <LiveHomeCard asset="cases" title="Кейсы" onClick={()=>onOpen("cases")}/>
-      <LiveHomeCard asset="tasks" title="Задания" onClick={()=>onOpen("free-case")}/>
-      <button className="daily-case home-live-daily" onClick={()=>onOpen("free-case")}><span className="daily-case-icon"><img src="/assets/banners/free-case.png" alt=""/></span><span><b>Бесплатный кейс</b><small>Раз в 24 часа · подписка на канал</small></span><ChevronRight size={19}/></button>
+      <LiveHomeCard asset="tasks" title="Бесплатно" onClick={()=>onOpen("free-case")}/>
       <LiveHomeCard asset="mines" title="Мины" onClick={()=>onOpen("mines")}/>
       <LiveHomeCard asset="upgrade" title="Апгрейд" onClick={()=>onOpen("upgrade")}/>
       <LiveHomeCard asset="craft" title="Крафт" soon/>
@@ -1439,7 +1438,7 @@ function LeaderStatsSheet({row,rank,token,onClose}:{row:LeaderRow;rank:number;to
       <span className="player-stats-rank">{rank?`Место #${rank}`:"Вне топа"}</span>
     </div>
     <div className="player-stats-card">
-      <div className="player-stats-title"><h3>Статистика</h3>{isDemo&&<span>Условные данные</span>}</div>
+      <div className="player-stats-title"><h3>Статистика</h3>{isDemo&&<span>Статистика</span>}</div>
       <PlayerStatsRows stats={data}/>
       {!isDemo&&!stats?<p role="status">{failed?"Не удалось загрузить статистику. Повторяем запрос…":"Загрузка…"}</p>:null}
     </div>
@@ -1481,7 +1480,7 @@ function LeadersScreen({token,photoUrl,onSelect}:{token:string;photoUrl:string;o
     </section>
     <button type="button" className="leader-you leader-you-click" disabled={!me} onClick={()=>{if(me)onSelect({key:`user-${me.tg_id}`,name:"Вы",photo:photoUrl,total:me.spent_stars,seedIndex:null,gift:null,nft:best||null,tgId:me.tg_id},rank);}}><span className="leader-you-rank">{rank||"—"}</span><div className="leader-avatar"><span>В</span>{photoUrl&&<img src={photoUrl} alt="" onError={e=>{e.currentTarget.style.display="none";}}/>}</div><div className="leader-usercopy"><b>Вы</b>{me?<><strong><CurrencyIcon/>{fmt(me.spent_stars)} <small>потрачено</small></strong><small>{best?`${best.name} · ${fmt(best.price_stars)} ⭐`:"Нет NFT"}</small></>:<small>{failed?"Не удалось загрузить статистику":token?"Загрузка…":"Войдите через Telegram"}</small>}</div>{best?<span className="leader-won-gift" title={`${best.name} · ${fmt(best.price_stars)} ⭐`}><GiftImage gift={best}/></span>:<small>—</small>}</button>
     <div className="leader-list-heading"><b>Таблица лидеров</b><span>{seasonNames.length} позиций</span></div>
-    {rows.some(row=>row.seedIndex!==null)&&<p className="leader-fiction-notice">В списке есть вымышленные участники. Их суммы и статистика условные.</p>}
+    
     <div className="leader-list">{rows.map((row,i)=>{
       const {key,name,total,gift,nft}=row;
       return <div key={key}><button type="button" className="leader-row season-row" aria-haspopup="dialog" onClick={()=>onSelect(row,i+1)}>
