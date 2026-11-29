@@ -47,9 +47,10 @@ async def main() -> None:
     )
 
     import uvicorn
-    from backend.main import app, init_db
+    from backend.main import app, init_db, APP_BUILD, WEBAPP_DIR
     from bot.bot import bot, dp
 
+    logging.info("Mini App build=%s webapp=%s", APP_BUILD, WEBAPP_DIR)
     init_db()
     config = uvicorn.Config(
         app,

@@ -9,13 +9,12 @@ REQUIRED_FRONTEND = ROOT / "webapp" / "index.html"
 if not REQUIRED_FRONTEND.is_file():
     raise SystemExit("Сначала соберите frontend: build-for-bothost.ps1 или ./build-for-bothost.sh")
 
-# Do not silently package an old webapp bundle that lacks the current LIVE demo rail
-# and withdrawal-request UI from frontend/src/App.tsx.
+# Require the current server-backed deposit, leaderboard and status-banner code.
 js_bundles = list((ROOT / "webapp" / "assets").glob("*.js"))
 if not js_bundles:
     raise SystemExit("В webapp/assets нет JS-сборки. Сначала выполните build-for-bothost.sh")
 bundle_text = "\\n".join(path.read_text(encoding="utf-8", errors="ignore") for path in js_bundles)
-required_ui_markers = ("ДЕМО", "Мои заявки", "Заявки на вывод", "Выполнено вручную")
+required_ui_markers = ("/api/payments/gram", "/api/leaders", "action-notice", "/api/withdrawals")
 missing_ui_markers = [marker for marker in required_ui_markers if marker not in bundle_text]
 if missing_ui_markers:
     raise SystemExit(

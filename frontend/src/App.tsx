@@ -9,7 +9,7 @@ import {
   TrendingUp, Headphones, BookOpen, Globe, Ticket, Clock3, Plane,
   CheckCircle2, XCircle, CalendarDays, ArrowDownToLine, CircleDollarSign, Mail, Bot, ArrowUpRight, ArrowDownUp, ChevronDown
 } from "lucide-react";
-import { api, setAuthToken } from "./api";
+import { api, setAuthToken, accountSnapshot } from "./api";
 import TgsSticker from "./components/TgsSticker";
 
 type GiftItem = {
@@ -69,12 +69,42 @@ const openExternalUrl=(url:string)=>{
   if(webApp?.openLink)webApp.openLink(url);
   else window.open(url,"_blank","noopener,noreferrer");
 };
-const makeDepositMemo=()=>{
-  const bytes=crypto.getRandomValues(new Uint32Array(2));
-  return `CG-${bytes[0].toString(36).toUpperCase()}-${bytes[1].toString(36).toUpperCase()}`;
-};
+type DepositHistory = {tx_hash:string;amount_nano:string;stars:number;status:string;tx_time:number};
+type DepositInfo = {wallet_address:string;memo:string;stars_per_gram:number|null;enabled:boolean;ready:boolean;asset:string;history:DepositHistory[]};
+type DepositEvent = {id:number;type:string;amount:number;created_at:string};
+type Notice = {id:number;title:string;detail:string;kind:"success"|"error"|"info"|"payment"|"gift"};
+function AnimatedBalance({value}:{value:number}) {
+  const reduced=useReducedMotion();
+  const [shown,setShown]=useState(value);
+  const current=useRef(value);
+  useEffect(()=>{
+    const from=current.current;
+    if(reduced||from===value){current.current=value;setShown(value);return;}
+    let frame=0;const start=performance.now();
+    const tick=(time:number)=>{const t=Math.min(1,(time-start)/420);const next=Math.round(from+(value-from)*(1-Math.pow(1-t,3)));current.current=next;setShown(next);if(t<1)frame=requestAnimationFrame(tick);};
+    frame=requestAnimationFrame(tick);return()=>cancelAnimationFrame(frame);
+  },[value,reduced]);
+  return <span aria-hidden="true" className="balance-number">{fmt(shown)}</span>;
+}
+function NoticeView({notice,onClose}:{notice:Notice;onClose:()=>void}) {
+  const reduced=useReducedMotion();
+  const Symbol=notice.kind==="error"?XCircle:notice.kind==="info"?CircleHelp:notice.kind==="gift"?Gift:Check;
+  return <motion.div className={`action-notice notice-${notice.kind}`} role={notice.kind==="error"?"alert":"status"} aria-live={notice.kind==="error"?"assertive":"polite"} initial={{opacity:0,y:reduced?0:-16,scale:reduced?1:.96}} animate={{opacity:1,y:0,scale:1}} exit={{opacity:0,y:reduced?0:-8,scale:reduced?1:.98}} transition={{type:"spring",stiffness:420,damping:37}}>
+    <span className="notice-symbol">{notice.kind==="payment"?<CurrencyIcon/>:<Symbol size={20} strokeWidth={2.2}/>}</span><span className="notice-copy"><b>{notice.title}</b>{notice.detail&&<small>{notice.detail}</small>}</span><button aria-label="Закрыть уведомление" onClick={onClose}><X size={16}/></button>
+  </motion.div>;
+}
+function nativeAmountNano(value:string):bigint|null {
+  const match=value.trim().replace(",",".").match(/^(\d{1,8})(?:\.(\d{1,9}))?$/);
+  if(!match)return null;
+  const nano=BigInt(match[1])*1000000000n+BigInt((match[2]||"").padEnd(9,"0"));
+  return nano>0n&&nano<=9007199254740991n?nano:null;
+}
+function estimatedStars(value:string,rate:number|null|undefined):number|null {
+  const amount=nativeAmountNano(value);if(amount===null||!rate||!Number.isSafeInteger(rate))return null;
+  const result=amount*BigInt(rate)/1000000000n;return result<=9007199254740991n?Number(result):null;
+}
 function CurrencyIcon({kind="stars",className=""}:{kind?:"stars"|"gram";className?:string}) {
-  return <img className={`currency-icon ${className}`} src={kind==="stars"?"/assets/payment/star.png":"/assets/payment/gram.png"} alt={kind==="stars"?"Telegram Stars":"GRAM"}/>;
+  return <img className={`currency-icon ${className}`} src={kind==="stars"?"/assets/payment/star.png":"/assets/payment/gram.png"} alt={kind==="stars"?"Telegram Stars":"TON"}/>;
 }
 
 function GiftImage({gift, className=""}:{gift:GiftItem;className?:string}) {
@@ -202,7 +232,7 @@ function Modal({children,onClose,title="CloudeGift"}:{children:React.ReactNode;o
   },[]);
   return <motion.div className="modal-backdrop" initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} transition={{duration:reduced?0:.28}} onClick={onClose}>
     <motion.div ref={cardRef} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} className="modal-card" initial={{opacity:0,y:reduced?0:48,scale:reduced?1:.97}} animate={{opacity:1,y:0,scale:1}} exit={{opacity:0,y:reduced?0:30,scale:reduced?1:.985}} transition={{type:"spring",stiffness:300,damping:32,mass:1}} onClick={e=>e.stopPropagation()}>
-      <button className="modal-close" aria-label="Закрыть" onClick={onClose}><X size={19}/></button>
+      <span className="sheet-grabber" aria-hidden="true"/><button className="modal-close" aria-label="Закрыть" onClick={onClose}><X size={19}/></button>
       {children}
     </motion.div>
   </motion.div>;
@@ -233,7 +263,15 @@ export default function App() {
   const [opening,setOpening]=useState(false);
   const [upgradeBusy,setUpgradeBusy]=useState(false);
   const reducedMotion=useReducedMotion();
-  const [toast,setToast]=useState("");
+  const [toast,setToast]=useState<Notice|null>(null);
+  const noticeId=useRef(0);
+  const paymentCursor=useRef<number|null>(null);
+  const knownInventory=useRef<Set<string>|null>(null);
+  const [actionBusy,setActionBusy]=useState(false);
+  const actionLock=useRef(false);
+  const invoiceLock=useRef(false);
+  const beginAction=()=>{if(actionLock.current)return false;actionLock.current=true;setActionBusy(true);return true;};
+  const endAction=()=>{actionLock.current=false;setActionBusy(false);};
   const [balance,setBalance]=useState<number>(0);
   const [inventory,setInventory]=useState<OwnedGift[]>([]);
   const [search,setSearch]=useState("");
@@ -244,8 +282,12 @@ export default function App() {
   const [topupMethod,setTopupMethod]=useState<"gram"|"stars"|"gift">("gram");
   const [topupAmount,setTopupAmount]=useState("1000");
   const [gramAmount,setGramAmount]=useState("10");
-  const [gramMemo]=useState(makeDepositMemo);
-  const [gramWallet,setGramWallet]=useState("");
+  const [gramInfo,setGramInfo]=useState<DepositInfo|null>(null);
+  const [gramFailed,setGramFailed]=useState(false);
+  const gramWallet=gramInfo?.wallet_address||"";
+  const gramMemo=gramInfo?.memo||"";
+  const gramReady=!!(gramInfo?.ready&&gramInfo.enabled&&gramWallet&&gramMemo);
+  const gramEstimate=estimatedStars(gramAmount,gramInfo?.stars_per_gram);
   const [withdrawOpen,setWithdrawOpen]=useState(false);
   const [withdrawType,setWithdrawType]=useState<"stars"|"gift">("stars");
   const [withdrawAmount,setWithdrawAmount]=useState("1500");
@@ -262,11 +304,8 @@ export default function App() {
   const [freeCaseInfo,setFreeCaseInfo]=useState<any>(null);
   const [freeCaseRemainingMs,setFreeCaseRemainingMs]=useState(0);
   const [freeCaseModalOpen,setFreeCaseModalOpen]=useState(false);
-  const [freeCaseTaskCheck,setFreeCaseTaskCheck]=useState<{share:boolean;channel:boolean}|null>(null);
+  const [freeCaseTaskCheck,setFreeCaseTaskCheck]=useState<{channel:boolean}|null>(null);
   const [freeCaseChecking,setFreeCaseChecking]=useState(false);
-  const [sharePrepared,setSharePrepared]=useState<{message_id:string;share_token:string}|null>(null);
-  const [sharePreparing,setSharePreparing]=useState(false);
-  const [shareSending,setShareSending]=useState(false);
 
   const tg = window.Telegram?.WebApp;
   const user = tgUser();
@@ -274,14 +313,6 @@ export default function App() {
   const userId = profile?.tg_id || user?.id || "";
   const photoUrl = profile?.photo_url || user?.photo_url || "";
   const adminAllowed = isAdmin;
-
-  useEffect(()=>{
-    let active=true;
-    api<any>("/api/public-config").then(config=>{
-      if(active)setGramWallet(String(config?.gram_wallet_address||""));
-    }).catch(()=>{});
-    return()=>{active=false;};
-  },[]);
 
   useEffect(()=>{
     tg?.ready();
@@ -310,6 +341,8 @@ export default function App() {
       setCatalog({gifts:serverGifts,cases:serverCases,byId:new Map(serverGifts.map(g=>[g.id,g]))});
       setBalance(Number(me.user?.balance)||0);
       setInventory((me.inventory||[]).map((x:any)=>({uid:String(x.inventory_id),giftId:x.gift_id,acquiredAt:Date.parse(x.acquired_at)})));
+      paymentCursor.current=Number(me.deposit_cursor)||0;
+      knownInventory.current=new Set((me.inventory||[]).map((x:any)=>String(x.inventory_id)));
       setAuthStatus("ready");
     }).catch((error:any)=>{
       if(!active)return;
@@ -318,26 +351,59 @@ export default function App() {
     });
     return()=>{active=false;};
   },[]);
+  // Sequential, visibility-aware polling. Discard snapshots taken across a local mutation.
   useEffect(()=>{
-    if(!token)return;
-    let alive=true;
+    if(!token||authStatus!=="ready")return;
+    let alive=true;let running=false;let timer=0;
     const refresh=async()=>{
+      if(!alive||running)return;
+      running=true;window.clearTimeout(timer);
       try {
-        const [requests,events,me]=await Promise.all([
-          api<WithdrawalRequest[]>("/api/withdrawals"),
-          api<any[]>("/api/live"),
-          api<any>("/api/me")
-        ]);
-        if(alive){
+        if(document.visibilityState!=="hidden"){
+          const before=accountSnapshot();
+          const [requests,events,me]=await Promise.all([
+            api<WithdrawalRequest[]>("/api/withdrawals"), api<any[]>("/api/live"), api<any>("/api/me")
+          ]);
+          if(!alive)return;
           setWithdrawals(requests);setLiveDrops(events);
-          setInventory((me.inventory||[]).map((x:any)=>({uid:String(x.inventory_id),giftId:x.gift_id,acquiredAt:Date.parse(x.acquired_at)})));
+          const after=accountSnapshot();
+          if(!before.pending&&!after.pending&&before.version===after.version&&!actionLock.current){
+            setBalance(Number(me.user?.balance)||0);
+            const next:OwnedGift[]=(me.inventory||[]).map((x:any)=>({uid:String(x.inventory_id),giftId:x.gift_id,acquiredAt:Date.parse(x.acquired_at)}));
+            const old=knownInventory.current;
+            const added=old?next.filter(item=>!old.has(item.uid)):[];
+            knownInventory.current=new Set(next.map(item=>item.uid));
+            setInventory(previous=>previous.length===next.length&&previous.every(item=>next.some(x=>x.uid===item.uid))?previous:next);
+            const cursor=paymentCursor.current;
+            const deposits:DepositEvent[]=(me.recent_deposits||[]).filter((row:DepositEvent)=>cursor!==null&&row.id>cursor);
+            paymentCursor.current=Math.max(cursor||0,Number(me.deposit_cursor)||0);
+            if(deposits.length){
+              const amount=deposits.reduce((sum,row)=>sum+row.amount,0);
+              notify(`+${fmt(amount)} Stars`,"payment","Баланс пополнен");
+            }else if(added.length){
+              notify(added.length===1?(byId.get(added[0].giftId)?.name||"Новый подарок"):`${added.length} подарка`,"gift","Коллекция обновлена");
+            }
+          }
         }
-      } catch {}
+      }catch{}finally{running=false;if(alive)timer=window.setTimeout(refresh,document.visibilityState==="hidden"?12000:5000);}
     };
-    refresh();
-    const id=window.setInterval(refresh,5000);
-    return()=>{alive=false;window.clearInterval(id);};
-  },[token]);
+    const onVisible=()=>{if(document.visibilityState==="visible")void refresh();};
+    void refresh();document.addEventListener("visibilitychange",onVisible);window.addEventListener("focus",onVisible);
+    return()=>{alive=false;window.clearTimeout(timer);document.removeEventListener("visibilitychange",onVisible);window.removeEventListener("focus",onVisible);};
+  },[token,authStatus,byId]);
+  useEffect(()=>{
+    if(!token||!topupOpen||topupMethod!=="gram")return;
+    let alive=true;let timer=0;let running=false;
+    const refresh=async()=>{
+      if(!alive||running)return;running=true;window.clearTimeout(timer);
+      try{const info=await api<DepositInfo>("/api/payments/gram");if(alive){setGramInfo(info);setGramFailed(false);}}
+      catch{if(alive){setGramFailed(true);setGramInfo(previous=>previous?{...previous,ready:false}:null);}}
+      finally{running=false;if(alive)timer=window.setTimeout(refresh,5000);}
+    };
+    const onVisible=()=>{if(document.visibilityState==="visible")void refresh();};
+    void refresh();document.addEventListener("visibilitychange",onVisible);
+    return()=>{alive=false;window.clearTimeout(timer);document.removeEventListener("visibilitychange",onVisible);};
+  },[token,topupOpen,topupMethod]);
   useEffect(()=>{
     if(!token)return;
     refreshFreeCaseInfo().catch(()=>{});
@@ -358,23 +424,17 @@ export default function App() {
     return ()=>window.clearTimeout(timer);
   },[page,activeCase?.id,freeCaseInfo?.next_open_at]);
   useEffect(()=>{
-    if(!freeCaseModalOpen || !token || sharePrepared || freeCaseInfo?.share_complete)return;
-    let cancelled=false;
-    setSharePreparing(true);
-    api<any>("/api/free-case/share/prepare",{}).then(result=>{
-      if(!cancelled)setSharePrepared({message_id:result.message_id,share_token:result.share_token});
-    }).catch((error:any)=>{
-      if(!cancelled)notify("Не удалось подготовить сообщение: "+error.message);
-    }).finally(()=>setSharePreparing(false));
-    return()=>{cancelled=true;};
-  },[freeCaseModalOpen,token,sharePrepared,freeCaseInfo?.share_complete]);
-  useEffect(()=>{
     if(!toast) return;
-    const t=window.setTimeout(()=>setToast(""),2600);
+    const t=window.setTimeout(()=>setToast(null),toast.kind==="payment"?5200:3600);
     return ()=>window.clearTimeout(t);
   },[toast]);
 
-  const notify=(text:string)=>setToast(text);
+  function notify(detail:string,kind?:Notice["kind"],title?:string){
+    const type=kind||(/не удалось|не прош|не выполн|недостаточно|ошиб|не найден|потерян|пока не|не настро|некоррект|не подключ|не вернул/i.test(detail)?"error":/скопирован|добавлен|активирован|продан|выполнен|заявка принята/i.test(detail)?"success":"info");
+    const headline=title||(type==="error"?"Не выполнено":type==="success"?"Готово":"Информация");
+    setToast({id:++noticeId.current,title:headline,detail,kind:type});
+    if(type==="error"||type==="success"||type==="payment"||type==="gift")tg?.HapticFeedback?.notificationOccurred(type==="error"?"error":"success");
+  }
   async function refreshFreeCaseInfo(){
     if(!token)return null;
     const info:any=await api("/api/free-case");
@@ -393,37 +453,34 @@ export default function App() {
     try{await navigator.clipboard.writeText(value);notify(`${label} скопирован`);}
     catch{notify("Не удалось скопировать. Выдели текст вручную.");}
   };
-  const openGramTopup=async()=>{
-    if(!gramWallet){notify("Адрес кошелька пока не настроен");return;}
-    const amount=Number(gramAmount);
-    if(!Number.isFinite(amount)||amount<=0){notify("Укажи корректную сумму перевода");return;}
-    const amountNano=Math.round(amount*1_000_000_000);
-    if(!Number.isSafeInteger(amountNano)||amountNano<=0){notify("Сумма слишком большая или некорректная");return;}
-    try{await navigator.clipboard.writeText(gramMemo);}catch{}
-    setTopupOpen(false);
-    const params=new URLSearchParams({amount:String(amountNano),text:gramMemo});
+  const openGramTopup=()=>{
+    if(!gramReady||gramFailed){notify("Проверка переводов сейчас недоступна.","error");return;}
+    const amount=nativeAmountNano(gramAmount);
+    if(amount===null||gramEstimate===null||gramEstimate<1){notify("Укажите сумму, за которую начисляется хотя бы 1 звезда.","error");return;}
+    const params=new URLSearchParams({amount:String(amount),text:gramMemo});
     openExternalUrl(`https://app.tonkeeper.com/transfer/${encodeURIComponent(gramWallet)}?${params.toString()}`);
-    notify(`Tonkeeper открыт: проверь адрес, сумму ${fmt(amount)} GRAM и memo перед подтверждением.`);
+    notify("Проверьте адрес, сумму и memo. После подтверждения сети баланс обновится автоматически.","info","Перевод в Tonkeeper");
   };
   const addOwned=(giftId:string,uid:string)=>{
     if(!/^\d+$/.test(uid))throw new Error("Сервер не вернул ID предмета в инвентаре");
+    knownInventory.current?.add(uid);
     setInventory(old=>old.some(item=>item.uid===uid)?old:[...old,{uid,giftId,acquiredAt:Date.now()}]);
     return uid;
   };
-  const removeOwned=(uid:string)=>setInventory(old=>old.filter(x=>x.uid!==uid));
+  const removeOwned=(uid:string)=>{knownInventory.current?.delete(uid);setInventory(old=>old.filter(x=>x.uid!==uid));};
   const ownedGift=(item:OwnedGift)=>byId.get(item.giftId);
 
   const go=(p:Page)=>{
-    if(opening||upgradeBusy){notify("Дождитесь результата");return;}
+    if(opening||upgradeBusy||actionLock.current){notify("Дождитесь результата");return;}
     tap();
     if(p!==page)setPageHistory(old=>[...old,page]);
     window.scrollTo({top:0,behavior:"instant"});
     setPage(p);
     if(p!=="case-detail")setActiveCase(null);
   };
-  const goRoot=(p:Page)=>{if(opening||upgradeBusy){notify("Дождитесь результата");return;}tap();setPageHistory([]);setPage(p);setActiveCase(null);window.scrollTo({top:0,behavior:"instant"});};
+  const goRoot=(p:Page)=>{if(opening||upgradeBusy||actionLock.current){notify("Дождитесь результата");return;}tap();setPageHistory([]);setPage(p);setActiveCase(null);window.scrollTo({top:0,behavior:"instant"});};
   const goBack=()=>{
-    if(opening||upgradeBusy){notify("Дождитесь результата");return;}
+    if(opening||upgradeBusy||actionLock.current){notify("Дождитесь результата");return;}
     tap();
     const previous=pageHistory[pageHistory.length-1];
     if(previous){
@@ -443,7 +500,7 @@ export default function App() {
       return()=>{back?.offClick(handleBack);back?.hide();};
     }
     back?.hide();
-  },[page,pageHistory,opening,upgradeBusy]);
+  },[page,pageHistory,opening,upgradeBusy,actionBusy]);
   const openGiftModal=(gift:GiftItem,inventoryUid="")=>{if(!token)return;setModalGift(gift);setModalInventoryUid(inventoryUid);};
 
   const openFreeCaseTasks=async()=>{
@@ -453,35 +510,6 @@ export default function App() {
       try{await refreshFreeCaseInfo();}catch{}
     }
   };
-  const shareFreeCaseWithFriends=()=>{
-    if(!tg?.shareMessage){notify("Открой CloudeGift в Telegram и обнови приложение до последней версии");return;}
-    if(!sharePrepared){notify(sharePreparing?"Готовим сообщение…":"Не удалось подготовить сообщение. Попробуй ещё раз");return;}
-    const prepared=sharePrepared;
-    setShareSending(true);
-    try{
-      tg.shareMessage(prepared.message_id,async(sent:boolean)=>{
-        setShareSending(false);
-        if(!sent){notify("Отправка отменена");return;}
-        try{
-          const result:any=await api("/api/free-case/share/complete",{share_token:prepared.share_token});
-          setSharePrepared(null);
-          const info:any=await refreshFreeCaseInfo();
-          setFreeCaseTaskCheck(old=>{
-            const shareDone=Number(result.shares_sent)>=3;
-            if(old)return {share:shareDone,channel:old.channel};
-            return shareDone?{share:true,channel:!!info?.subscribed}:null;
-          });
-          notify(Number(result.shares_sent)>=3?"Отправка подтверждена":"Сообщение отправлено");
-        }catch(error:any){
-          setSharePrepared(null);
-          notify("Не удалось подтвердить отправку: "+error.message);
-        }
-      });
-    }catch(error:any){
-      setShareSending(false);
-      notify("Telegram не смог открыть отправку: "+(error?.message||"ошибка"));
-    }
-  };
   const openFreeCaseChannel=()=>{
     const url=freeCaseInfo?.channel_url;
     if(!freeCaseInfo?.channel_configured || !url){notify("Ссылка на канал ещё не настроена");return;}
@@ -489,11 +517,12 @@ export default function App() {
   };
   const verifyFreeCaseTasks=async()=>{
     if(!token){notify("Подключи Telegram и backend, чтобы проверить условия");return;}
+    if(!beginAction())return;
     setFreeCaseChecking(true);
     try{
       const result:any=await api("/api/free-case/tasks/check",{});
       setFreeCaseInfo((old:any)=>({...old,...result}));
-      setFreeCaseTaskCheck({share:!!result.share_complete,channel:!!result.subscribed});
+      setFreeCaseTaskCheck({channel:!!result.subscribed});
       if(result.tasks_complete){
         setFreeCaseModalOpen(false);
         notify("Условия выполнены. Бесплатный кейс открыт для тебя");
@@ -503,18 +532,20 @@ export default function App() {
         notify("Не все условия выполнены");
       }
     }catch(error:any){notify("Не удалось проверить условия: "+error.message);}
-    finally{setFreeCaseChecking(false);}
+    finally{setFreeCaseChecking(false);endAction();}
   };
 
   async function openCase(c:CaseItem,fast=false) {
     if(!token){notify("Открой приложение через Telegram, чтобы играть");return;}
+    if(opening||!beginAction())return;
+    try {
     const count=c.id==="free-case"?1:Math.max(1,Math.min(5,caseOpenCount));
     const totalCost=c.price_stars*count;
     if(c.id==="free-case"){
       try{
         const info:any=await refreshFreeCaseInfo();
         if(!info?.tasks_complete){
-          setFreeCaseTaskCheck({share:!!info?.share_complete,channel:!!info?.subscribed});
+          setFreeCaseTaskCheck({channel:!!info?.subscribed});
           setFreeCaseModalOpen(true);
           return;
         }
@@ -566,6 +597,7 @@ export default function App() {
       setRoulettePrizes(null);
       notify("Не удалось открыть кейс: "+e.message);
     }
+    } finally {endAction();}
   }
   const finishRoulette=()=>{
     if(!roulettePrizes?.length)return;
@@ -585,12 +617,13 @@ export default function App() {
     const owned=inventory.find(x=>x.uid===uid);
     const gift=owned?byId.get(owned.giftId):undefined;
     if(!owned||!gift)return;
+    if(!beginAction())return;
     try {
       const res:any=await api(`/api/inventory/${uid}/sell`,{});
       setBalance(res.balance);
       removeOwned(uid);setModalGift(null);setModalInventoryUid("");
       notify(`${gift.name} продан за ${fmt(gift.price_stars)} ⭐`);
-    } catch(e:any){notify("Не удалось продать подарок: "+e.message);}
+    } catch(e:any){notify("Не удалось продать подарок: "+e.message);} finally {endAction();}
   }
   const startGiftWithdrawal=(uid:string)=>{
     setWithdrawType("gift");setWithdrawInventoryUids([uid]);setWithdrawDestination("");
@@ -609,6 +642,7 @@ export default function App() {
     if(withdrawType==="stars"&&amount>balance){notify("Недостаточно звёзд на балансе");return;}
     if(withdrawType==="gift"&&withdrawInventoryUids.length<2){notify("Выбери минимум 2 NFT");return;}
     if(withdrawType==="gift"&&withdrawInventoryUids.some(uid=>!inventory.some(x=>x.uid===uid))){notify("Один из подарков больше недоступен");return;}
+    if(!beginAction())return;
     try {
       const body:any={asset_type:withdrawType,destination};
       if(withdrawType==="stars")body.amount=amount;
@@ -619,43 +653,49 @@ export default function App() {
       setWithdrawals(old=>[{id:res.id,asset_type:withdrawType,amount:withdrawType==="stars"?amount:null,gift_id:null,gift_count:withdrawType==="gift"?withdrawInventoryUids.length:0,status:"pending",submitted_at:res.submitted_at,destination},...old]);
       setWithdrawOpen(false);
       notify("Заявка принята. Статус доступен в разделе «Вывести» → «Мои заявки».");
-    } catch(e:any){notify("Не удалось создать заявку: "+e.message);}
+    } catch(e:any){notify("Не удалось создать заявку: "+e.message);} finally {endAction();}
   }
 
   async function buyGift(g:GiftItem) {
     if(!token){notify("Открой приложение через Telegram, чтобы покупать подарки");return;}
     if(balance<g.price_stars){notify("Недостаточно ⭐ на балансе");return;}
+    if(!beginAction())return;
     try {
       const res:any=await api(`/api/shop/${g.id}/buy`,{});
       if(!res.inventory_id)throw new Error("Сервер не вернул ID покупки");
       setBalance(res.balance); addOwned(g.id,String(res.inventory_id));
       setModalGift(null); notify(`${g.name} добавлен в инвентарь`); tap();
-    } catch(e:any){notify("Покупка не прошла: "+e.message);}
+    } catch(e:any){notify("Покупка не прошла: "+e.message);} finally {endAction();}
   }
 
   async function topup() {
-    const amount=Math.max(1,Math.floor(Number(topupAmount)||0));
-    if(!amount){notify("Укажи сумму");return;}
+    const amount=Number(topupAmount);
+    if(!Number.isSafeInteger(amount)||amount<1||amount>1000000){notify("Введите целое число звёзд от 1 до 1 000 000.","error");return;}
+    if(invoiceLock.current||!beginAction())return;
+    invoiceLock.current=true;
     try {
       const res:any=await api("/api/payments/stars/invoice",{amount});
       if(res.invoice_url && tg?.openInvoice) {
         tg.openInvoice(res.invoice_url,(status)=>{
-          if(status==="paid") notify("Платёж принят, баланс обновится автоматически");
-          else if(status==="failed") notify("Платёж не прошёл");
+          invoiceLock.current=false;endAction();
+          if(status==="paid")notify("Ожидаем подтверждение сервера.","info","Платёж принят Telegram");
+          else if(status==="failed")notify("Платёж не прошёл.","error");
         });
-      } else notify("Счёт создан. Открой его в Telegram.");
-      setTopupOpen(false);
-    } catch(error:any) {
-      notify("Не удалось создать счёт: "+(error?.message||"ошибка сервера"));
-    }
+        setTopupOpen(false);
+        return;
+      }
+      notify("Откройте счёт в приложении Telegram.","info");
+    }catch(error:any){notify("Не удалось создать счёт: "+(error?.message||"ошибка сервера"),"error");}
+    invoiceLock.current=false;endAction();
   }
 
   async function redeemPromo() {
     if(!promo.trim()){notify("Введи промокод");return;}
+    if(!beginAction())return;
     try {
       const res:any=await api("/api/promos/redeem",{code:promo.trim().toUpperCase()});
       setBalance(res.balance); setPromo(""); notify("Промокод активирован");
-    } catch { notify("Промокод не найден или уже использован"); }
+    } catch { notify("Промокод не найден или уже использован"); } finally {endAction();}
   }
 
   const shopItems=useMemo(()=>{
@@ -703,20 +743,20 @@ export default function App() {
         title="Пополнить баланс"
         onClick={showTopup}
       >
-        <CurrencyIcon/><span>{fmt(balance)}</span><Plus size={19} strokeWidth={3}/>
+        <CurrencyIcon/><AnimatedBalance value={balance}/><Plus size={19} strokeWidth={2.6}/>
       </button>
     </header>
     {page!=="profile" && ["games","cases","case-detail","free-case"].includes(page) && <div className="global-live-wrap">{liveDrops.length>0&&<LiveFeed items={liveDrops}/>}</div>}
 
     <main className="main-content">
-    <AnimatePresence mode="wait" initial={false}><motion.div key={page} className="screen-transition" initial={{opacity:0,y:reducedMotion?0:10}} animate={{opacity:1,y:0}} exit={{opacity:0,y:reducedMotion?0:-6}} transition={{duration:reducedMotion?0:.22,ease:[.22,1,.36,1]}}>
+    <AnimatePresence mode="wait" initial={false}><motion.div key={page} className="screen-transition" initial={{opacity:0,y:reducedMotion?0:10}} animate={{opacity:1,y:0}} exit={{opacity:0,y:reducedMotion?0:-6}} transition={{duration:reducedMotion?0:.20,ease:[.22,1,.36,1]}}>
       {!["games","leaders","shop","profile"].includes(page) && <button className="back-button global-back" onClick={goBack}><ArrowLeft size={18}/> Назад</button>}
       {page==="games" && <GamesHome onOpen={go} onToast={notify}/>}
       {page==="cases" && <CasesScreen onChoose={(c)=>{setActiveCase(c);setCaseOpenCount(1);setCaseFastMode(false);go("case-detail");}}/>}
       {page==="free-case" && <FreeCasesScreen onChoose={(c)=>{setActiveCase(c);setCaseOpenCount(1);setCaseFastMode(false);go("case-detail");}}/>}
       {page==="case-detail" && activeCase && <CaseDetail c={activeCase} opening={opening} roulettePrizes={roulettePrizes} rouletteFastMode={rouletteFastMode} openCount={caseOpenCount} fastMode={caseFastMode} onFastModeChange={setCaseFastMode} onCountChange={setCaseOpenCount} freeCaseRemainingMs={freeCaseRemainingMs} onOpen={(fast)=>openCase(activeCase,fast)} onRouletteComplete={finishRoulette}/>}
       {page==="shop" && <ShopScreen items={shopItems} search={search} setSearch={setSearch} sort={sort} setSort={setSort} rarity={rarityFilter} setRarity={setRarityFilter} onGift={(g)=>openGiftModal(g)} />}
-      {page==="leaders" && <LeadersScreen />}
+      {page==="leaders" && <LeadersScreen token={token} photoUrl={photoUrl}/>}
       {page==="profile" && <ProfileScreen onShop={()=>goRoot("shop")} name={displayName} photoUrl={photoUrl} inventory={inventory} onTopup={showTopup} onWithdraw={startStarsWithdrawal} onGift={(g,uid)=>openGiftModal(g,uid)} onAdmin={()=>go("admin")} isAdmin={adminAllowed}/> }
       {page==="upgrade" && <UpgradeScreen inventory={inventory} initialUid={upgradeInitialUid} token={token} onBack={goBack} onRemove={removeOwned} onAdd={addOwned} onToast={notify} onBusy={setUpgradeBusy}/>}
       {page==="slots" && <SlotsScreen balance={balance} setBalance={setBalance} token={token} onToast={notify} onPrize={addOwned}/>}
@@ -734,7 +774,7 @@ export default function App() {
     <AnimatePresence>
       {modalGift && <Modal onClose={()=>{setModalGift(null);setModalInventoryUid("");}}>
         <div className="gift-modal">
-          <div className="gift-modal-art"><GiftImage gift={modalGift}/></div>
+          <motion.div className="gift-modal-art live-gift-art" initial={{opacity:0,scale:reducedMotion?1:.92}} animate={{opacity:1,scale:1}} transition={{type:"spring",stiffness:260,damping:24}}><GiftImage gift={modalGift}/></motion.div>
           <h2>{modalGift.name}</h2>
           <div className={`rarity ${rarityClass(modalGift.rarity)}`}>{modalGift.rarity}</div>
           <StarPrice value={modalGift.price_stars}/>
@@ -742,19 +782,18 @@ export default function App() {
             <div className="inventory-modal-actions">
               <Button onClick={()=>startGiftWithdrawal(modalInventoryUid)}><ArrowDownToLine size={17}/> Вывести</Button>
               <Button kind="ghost" onClick={()=>{setUpgradeInitialUid(modalInventoryUid);setModalGift(null);setModalInventoryUid("");go("upgrade");}}><TrendingUp size={17}/> Улучшить</Button>
-              <Button kind="white" onClick={()=>sellInventory(modalInventoryUid)}>Продать за <CurrencyIcon/> {fmt(modalGift.price_stars)}</Button>
+              <Button disabled={actionBusy} kind="white" onClick={()=>sellInventory(modalInventoryUid)}>Продать за <CurrencyIcon/> {fmt(modalGift.price_stars)}</Button>
             </div>
             <p className="modal-hint">Продажа зачислит указанную каталожную стоимость на баланс.</p>
           </> : <>
-            <Button kind="white" onClick={()=>buyGift(modalGift)}>Купить за <CurrencyIcon/> {fmt(modalGift.price_stars)}</Button>
+            <Button disabled={actionBusy} kind="white" onClick={()=>buyGift(modalGift)}>Купить за <CurrencyIcon/> {fmt(modalGift.price_stars)}</Button>
             <p className="modal-hint">Подарок появится в твоём инвентаре</p>
           </>}
         </div>
       </Modal>}
       {resultGift && <Modal onClose={()=>setResultGift(null)}>
         <div className="result-modal">
-          <ConfettiBurst/>
-          <div className="result-label"><Sparkles size={16}/> ТВОЙ ВЫИГРЫШ</div>
+          <div className="result-label"><Sparkles size={16}/> Результат открытия</div>
           <div className="result-art"><GiftImage gift={resultGift}/></div>
           <h2>{resultGift.name}</h2>
           <div className={`rarity ${rarityClass(resultGift.rarity)}`}>{resultGift.rarity}</div>
@@ -768,8 +807,7 @@ export default function App() {
       </Modal>}
       {resultStars!==null && <Modal onClose={()=>setResultStars(null)}>
         <div className="result-modal star-result-modal">
-          <ConfettiBurst/>
-          <div className="result-label"><Sparkles size={16}/> ТВОЙ ВЫИГРЫШ</div>
+          <div className="result-label"><Sparkles size={16}/> Результат открытия</div>
           <div className={`star-prize-visual result-star-visual ${starTier(resultStars)}`}><CurrencyIcon/><b>{fmt(resultStars)}</b></div>
           <h2>Тебе выпало {fmt(resultStars)} звёзд</h2>
           <p className="modal-hint">Звёзды уже зачислены на баланс</p>
@@ -778,8 +816,7 @@ export default function App() {
       </Modal>}
       {batchResults && <Modal onClose={()=>setBatchResults(null)}>
         <div className="result-modal batch-result-modal">
-          <ConfettiBurst/>
-          <div className="result-label"><Sparkles size={16}/> РЕЗУЛЬТАТЫ ОТКРЫТИЯ</div>
+          <div className="result-label"><Sparkles size={16}/> Результаты открытия</div>
           <h2>Выпало подарков: {batchResults.length}</h2>
           <div className="batch-result-grid">
             {batchResults.map((prize,index)=>{
@@ -800,16 +837,10 @@ export default function App() {
       {freeCaseModalOpen && <Modal onClose={()=>setFreeCaseModalOpen(false)}>
         <div className="free-case-task-modal">
           <div className="free-case-task-heading">
-            <h2>Выполните условия</h2>
-            <p>Чтобы открыть этот кейс</p>
+            <h2>Подписка на канал</h2>
+            <p>Подпишитесь и подтвердите подписку</p>
           </div>
           <div className="free-case-task-list">
-            <button type="button" className="free-case-task-row" onClick={shareFreeCaseWithFriends} disabled={shareSending||sharePreparing||!!freeCaseInfo?.share_complete}>
-              <span className="free-case-task-icon share"><Mail size={21} fill="currentColor" strokeWidth={1.7}/></span>
-              <span className="free-case-task-copy"><b>Отправьте 3 друзьям</b><small>Поделитесь сообщением в 3 своих чатах</small></span>
-              {freeCaseTaskCheck && <span className={`free-case-task-status ${freeCaseTaskCheck.share?"ok":"bad"}`}>{freeCaseTaskCheck.share?<Check size={13}/>:<X size={13}/>}</span>}
-              {!freeCaseTaskCheck && <ChevronRight className="free-case-task-arrow" size={19}/>}
-            </button>
             <button type="button" className="free-case-task-row" onClick={openFreeCaseChannel}>
               <span className="free-case-task-icon channel"><Bot size={21} fill="currentColor" strokeWidth={1.6}/></span>
               <span className="free-case-task-copy"><b>Подпишитесь на канал</b><small>И вернитесь сюда</small></span>
@@ -817,36 +848,36 @@ export default function App() {
               {!freeCaseTaskCheck && <ChevronRight className="free-case-task-arrow" size={19}/>}
             </button>
           </div>
-          <Button kind="white" disabled={freeCaseChecking} onClick={verifyFreeCaseTasks}>{freeCaseChecking?"Проверяем…":"Я выполнил"}</Button>
+          <Button kind="white" disabled={freeCaseChecking} onClick={verifyFreeCaseTasks}>{freeCaseChecking?"Проверяем…":"Проверить подписку"}</Button>
         </div>
       </Modal>}
       {topupOpen && <Modal onClose={()=>setTopupOpen(false)}>
         <div className="topup-modal">
           <div className="modal-heading"><Wallet/> Пополнить баланс</div>
           <div className="payment-tabs payment-tabs-three">
-            <button className={topupMethod==="gram"?"selected":""} onClick={()=>setTopupMethod("gram")}><CurrencyIcon kind="gram"/> GRAM</button>
+            <button className={topupMethod==="gram"?"selected":""} onClick={()=>setTopupMethod("gram")}><CurrencyIcon kind="gram"/> TON</button>
             <button className={topupMethod==="stars"?"selected":""} onClick={()=>setTopupMethod("stars")}><CurrencyIcon/> Stars</button>
-            <button className={topupMethod==="gift"?"selected":""} onClick={()=>setTopupMethod("gift")}>🎁 Подарком</button>
+            <button className={topupMethod==="gift"?"selected":""} onClick={()=>setTopupMethod("gift")}><Gift size={16}/> NFT</button>
           </div>
           <AnimatePresence mode="wait" initial={false}><motion.div className="payment-panel" key={topupMethod} initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} exit={{opacity:0,y:-6}} transition={{duration:.2,ease:[.22,1,.36,1]}}>
           {topupMethod==="stars" && <>
-            <label>Сумма пополнения</label>
-            <div className="topup-amount-display"><strong>{fmt(Number(topupAmount)||0)}</strong><CurrencyIcon/></div>
-            <input className="amount-input" type="number" min="1" value={topupAmount} onChange={e=>setTopupAmount(e.target.value)}/>
+            <label htmlFor="stars-amount">Сумма пополнения</label>
+            <div className="topup-amount-display editable-amount"><input id="stars-amount" inputMode="numeric" type="text" maxLength={7} value={topupAmount} onChange={e=>setTopupAmount(e.target.value.replace(/[^0-9]/g,""))}/><CurrencyIcon/></div>
             <div className="quick-amounts">{[100,500,1000,5000].map(x=><button key={x} onClick={()=>setTopupAmount(String(x))}>+{fmt(x)} ⭐</button>)}</div>
-            <Button onClick={topup}>Оплатить звёздами</Button>
+            <Button disabled={actionBusy} onClick={topup}>{actionBusy?"Создаём счёт…":"Оплатить звёздами"}</Button>
             <p className="modal-hint">Оплата проходит через официальный счёт Telegram Stars.</p>
           </>}
           {topupMethod==="gram" && <div className="gram-deposit-flow">
-            <label>Сумма пополнения в GRAM</label>
-            <div className="topup-amount-display"><strong>{fmt(Number(gramAmount)||0)}</strong><CurrencyIcon kind="gram"/></div>
-            <input className="amount-input" type="number" min="1" value={gramAmount} onChange={e=>setGramAmount(e.target.value)}/>
-            <div className="quick-amounts">{[1,5,10,100].map(x=><button key={x} onClick={()=>setGramAmount(String(x))}>+{x} GRAM</button>)}</div>
-            <div className="deposit-copy-row"><span><small>Кошелёк для перевода</small><b>{gramWallet||"Пополнение пока недоступно"}</b></span><button disabled={!gramWallet} onClick={()=>copyText(gramWallet,"Адрес кошелька")}><Copy size={16}/></button></div>
-            <div className="deposit-copy-row"><span><small>Уникальный комментарий (memo)</small><b>{gramMemo}</b></span><button onClick={()=>copyText(gramMemo,"Мемо-код")}><Copy size={16}/></button></div>
-            <Button onClick={openGramTopup}><Wallet size={17}/> Открыть Tonkeeper</Button>
-            <p className="modal-hint">В Tonkeeper проверь адрес, сумму и комментарий (memo). Администратор проверит перевод и зачислит GRAM вручную.</p>
-            {!gramWallet&&<p className="deposit-setup-warning">Этот способ пополнения пока не подключён. Выберите Stars или подарок.</p>}
+            <div className={`deposit-status ${gramReady?"is-ready":""}`}><span className="deposit-status-dot"/>{gramFailed?"Не удалось проверить подключение":!gramInfo?"Проверяем подключение…":gramReady?"Автоматическое зачисление":gramInfo.enabled?"Проверка сети временно недоступна":"Пополнение TON пока не настроено"}</div>
+            <label htmlFor="ton-amount">Сумма перевода · TON</label>
+            <div className="topup-amount-display editable-amount"><input id="ton-amount" inputMode="decimal" type="text" maxLength={18} value={gramAmount} onChange={e=>setGramAmount(e.target.value)} placeholder="0.00"/><CurrencyIcon kind="gram"/></div>
+            <div className="quick-amounts">{[1,5,10,100].map(x=><button type="button" className={gramAmount===String(x)?"chosen":""} key={x} onClick={()=>setGramAmount(String(x))}>{x} TON</button>)}</div>
+            {gramInfo?.stars_per_gram&&<div className="deposit-estimate"><span>К зачислению</span><strong><CurrencyIcon/>{gramEstimate===null?"—":fmt(gramEstimate)}</strong><small>1 TON = {fmt(gramInfo.stars_per_gram)} Stars · округление вниз</small></div>}
+            <div className="deposit-copy-row"><span><small>Кошелёк получателя</small><b>{gramWallet||"—"}</b></span><button aria-label="Копировать адрес кошелька" disabled={!gramReady} onClick={()=>copyText(gramWallet,"Адрес кошелька")}><Copy size={17}/></button></div>
+            <div className="deposit-copy-row"><span><small>Ваш персональный memo</small><b>{gramMemo||"—"}</b></span><button aria-label="Копировать memo" disabled={!gramReady} onClick={()=>copyText(gramMemo,"Мемо-код")}><Copy size={17}/></button></div>
+            <Button disabled={!gramReady||gramFailed||gramEstimate===null||gramEstimate<1} onClick={openGramTopup}><Wallet size={17}/> Открыть Tonkeeper</Button>
+            <p className="modal-hint">Только нативный TON в основной сети. Не меняйте memo: он привязан к вашему аккаунту. Без него перевод не зачислится автоматически.</p>
+            {!!gramInfo?.history.length&&<details className="deposit-history"><summary>Последние переводы</summary>{gramInfo.history.map(row=><div key={row.tx_hash} className="deposit-history-row"><span className="notice-symbol"><CurrencyIcon/></span><div><b>{row.status==="credited"?`+${fmt(row.stars)} Stars`:"Требуется проверка"}</b><small>{prettyDate(new Date(row.tx_time*1000).toISOString())}</small></div><span className={row.status==="credited"?"credited":"review"}>{row.status==="credited"?"Зачислено":"Проверка"}</span></div>)}</details>}
           </div>}
           {topupMethod==="gift" && <div className="gift-deposit-flow">
             <div className="deposit-accepted-card">
@@ -864,7 +895,7 @@ export default function App() {
             <p className="modal-hint">Кнопка откроет личный чат CloudeGift. Обычные подарки и подарки без возможности проверки не принимаются.</p>
           </div>}
           </motion.div></AnimatePresence>
-          <details className="payment-promo"><summary>У меня есть промокод</summary><form onSubmit={event=>{event.preventDefault();redeemPromo();}}><input aria-label="Промокод" placeholder="Введите код" value={promo} onChange={e=>setPromo(e.target.value)}/><button disabled={!promo.trim()} type="submit">Применить</button></form></details>
+          <details className="payment-promo"><summary>У меня есть промокод</summary><form onSubmit={event=>{event.preventDefault();redeemPromo();}}><input aria-label="Промокод" placeholder="Введите код" value={promo} onChange={e=>setPromo(e.target.value)}/><button disabled={actionBusy||!promo.trim()} type="submit">Применить</button></form></details>
         </div>
       </Modal>}
       {withdrawOpen && <Modal onClose={()=>setWithdrawOpen(false)}>
@@ -880,37 +911,20 @@ export default function App() {
           </>}
           <label>{withdrawType==="stars"?"TON-адрес или контакт для связи":"Telegram username получателя"}</label>
           <input className="amount-input" value={withdrawDestination} onChange={e=>setWithdrawDestination(e.target.value)} placeholder={withdrawType==="stars"?"UQ... или @username":"@username"}/>
-          <Button onClick={submitWithdrawal}>Отправить заявку</Button>
+          <Button disabled={actionBusy} onClick={submitWithdrawal}>{actionBusy?"Отправляем…":"Отправить заявку"}</Button>
           <p className="modal-hint">Минимум для вывода — 1 500 ⭐ или 2 NFT. Заявку проверяет администратор. Срок не фиксирован. Статус — в разделе «Мои заявки».</p><details className="withdraw-history"><summary>Мои заявки · {withdrawals.length}</summary>{withdrawals.length?withdrawals.map(w=><div className="account-withdrawal" key={w.id}><ArrowUpRight size={18}/><div className="account-withdrawal-copy"><b>{w.asset_type==="stars"?`${fmt(w.amount||0)} Stars`:w.gift_name||"NFT-подарки"}</b><time>{prettyDate(w.submitted_at)}</time></div><span className={`account-status status-${w.status}`}>{{pending:"Ожидает",processing:"В обработке",paid:"Выполнен",rejected:"Отклонён"}[w.status]||w.status}</span></div>):<p className="modal-hint">Заявок пока нет</p>}</details>
         </div>
       </Modal>}
     </AnimatePresence>
-    {toast && <div className="toast" role="status" aria-live="polite">{toast}</div>}
+    <AnimatePresence>{toast&&<NoticeView key={toast.id} notice={toast} onClose={()=>setToast(null)}/>}</AnimatePresence>
   </div>
   </MotionConfig></CatalogContext.Provider>;
 }
 
 function IntroSplash({onDone,loop}:{onDone:()=>void;loop:boolean}) {
-  const videoRef=useRef<HTMLVideoElement>(null);
   const reduced=useReducedMotion();
-  const [showLogo,setShowLogo]=useState(false);
-  useEffect(()=>{
-    if(reduced){onDone();return;}
-    const timer=window.setTimeout(onDone,5500);
-    const video=videoRef.current;
-    let active=true;
-    video?.play().catch(()=>{
-      if(active){setShowLogo(true);onDone();}
-    });
-    return()=>{active=false;window.clearTimeout(timer);};
-  },[onDone,reduced]);
-  return <div className="intro-splash" role="status" aria-label="Загрузка CloudeGift">
-    {reduced||showLogo
-      ? <img src="/assets/cloudegift-logo.png" alt="CloudeGift"/>
-      : <video ref={videoRef} src="/assets/cloudegift-intro.mp4" poster="/assets/cloudegift-logo.png"
-          autoPlay muted playsInline loop={loop} preload="auto" onEnded={onDone}
-          onError={()=>{setShowLogo(true);onDone();}}/>}
-  </div>;
+  useEffect(()=>{const timer=window.setTimeout(onDone,reduced?0:450);return()=>window.clearTimeout(timer);},[onDone,reduced]);
+  return <div className="intro-splash" role="status" aria-label="Загрузка CloudeGift"><motion.img src="/assets/cloudegift-logo.png" alt="CloudeGift" initial={{opacity:reduced?1:0,scale:reduced?1:.97}} animate={{opacity:1,scale:1}} transition={{duration:.3}}/></div>;
 }
 
 function LiveFeed({items}:{items:any[]}) {
@@ -953,9 +967,9 @@ function GamesHome({onOpen}:{onOpen:(p:Page)=>void;onToast:(s:string)=>void}) {
     {id:"mines" as Page,title:"Мины",desc:"Открой клетку или забери выигрыш",icon:Bomb,theme:"mines"},
   ];
   return <div className="page-stack home-games">
-    <div className="page-title home-heading"><h1>Игры</h1><span>CloudeGift</span></div>
-    <button className="home-feature home-banner" onClick={()=>onOpen("cases")} aria-label="Кейсы — выбейте новый подарок для своей коллекции"><img src="/assets/banners/cases-collection.png" alt="Кейсы. Выбейте новый подарок для своей коллекции" fetchPriority="high"/></button>
-    <button className="daily-case" onClick={()=>onOpen("free-case")}><span className="daily-case-icon"><img src="/assets/banners/free-case.png" alt=""/></span><span><b>Бесплатный кейс</b><small>Раз в 24 часа после заданий</small></span><ChevronRight size={19}/></button>
+    <div className="page-title home-heading"><h1>Игры</h1></div>
+    <motion.button whileTap={{scale:.98}} className="home-feature ios-feature" onClick={()=>onOpen("cases")} aria-label="Открыть каталог кейсов"><div className="home-feature-copy"><small>Коллекция</small><strong>Кейсы</strong><span>Подарки Telegram</span><span className="home-feature-cta">Открыть <ChevronRight size={16}/></span></div><MenuCaseIcon/></motion.button>
+    <button className="daily-case" onClick={()=>onOpen("free-case")}><span className="daily-case-icon"><Gift size={26} strokeWidth={1.7}/></span><span><b>Бесплатный кейс</b><small>Раз в 24 часа · подписка на канал</small></span><ChevronRight size={19}/></button>
     <div className="section-row home-section-heading"><h2>Другие игры</h2></div>
     <div className="home-game-grid">
       {games.map(game=><button key={game.id} className={`home-game home-game-${game.theme}`} onClick={()=>onOpen(game.id)}><span className="home-game-icon"><game.icon size={27} strokeWidth={1.5}/></span><ArrowUpRight className="home-game-arrow" size={16}/><h3>{game.title}</h3><p>{game.desc}</p></button>)}
@@ -987,6 +1001,7 @@ function SlotsScreen({balance,setBalance,token,onToast,onPrize}:{balance:number;
   const {gifts}=React.useContext(CatalogContext);
   const [bet,setBet]=useState(25);
   const [busy,setBusy]=useState(false);
+  const spinLock=useRef(false);
   const [spinning,setSpinning]=useState(false);
   const [spinKey,setSpinKey]=useState(0);
   const [reels,setReels]=useState<GiftItem[][]>(()=>[
@@ -1002,17 +1017,17 @@ function SlotsScreen({balance,setBalance,token,onToast,onPrize}:{balance:number;
     if(!spinning)return;
     const timer=window.setTimeout(()=>{
       setSpinning(false);
-      setBusy(false);
+      setBusy(false);spinLock.current=false;
     },3900);
     return ()=>window.clearTimeout(timer);
   },[spinning,spinKey]);
 
   const changeBet=(delta:number)=>setBet(current=>Math.max(25,Math.min(1_000_000,balance,current+delta)));
   const spin=async()=>{
-    if(busy)return;
+    if(busy||spinLock.current)return;
     if(!token){onToast("Подключи Telegram-профиль, чтобы играть в слоты");return;}
     if(bet<25||bet>balance){onToast("Ставка минимум 25 ⭐ и не больше баланса");return;}
-    setBusy(true);setResult(null);tap();
+    spinLock.current=true;setBusy(true);setResult(null);tap();
     try{
       const response=await api<SlotsSpinResult>("/api/slots/spin",{bet});
       setBalance(response.balance);
@@ -1032,7 +1047,7 @@ function SlotsScreen({balance,setBalance,token,onToast,onPrize}:{balance:number;
       setResult(response);
       setSpinning(true);
     }catch(error:any){
-      setBusy(false);
+      spinLock.current=false;setBusy(false);
       onToast("Не удалось запустить слоты: "+error.message);
     }
   };
@@ -1109,8 +1124,8 @@ function FreeCasesScreen({onChoose}:{onChoose:(c:CaseItem)=>void}) {
     ]
   };
   return <div className="page-stack">
-    <div className="page-title"><h1>Бесплатный кейс</h1><p>Одно открытие в 24 часа после выполнения заданий</p></div>
-    <div className="case-grid">
+    <div className="page-title"><h1>Бесплатный кейс</h1><p>Одно открытие в 24 часа после подписки на канал</p></div>
+    <div className="case-grid single-case-grid">
       <CaseCard c={freeCase} onClick={()=>onChoose(freeCase)}/>
     </div>
   </div>;
@@ -1125,23 +1140,14 @@ function CasesScreen({onChoose}:{onChoose:(c:CaseItem)=>void}) {
 }
 function CaseCard({c,onClick}:{c:CaseItem;onClick:()=>void}) {
   const {byId}=React.useContext(CatalogContext);
-  if(c.id==="free-case")return <button className="case-card free-art-card" onClick={()=>{tap();onClick();}} aria-label="Бесплатный кейс"><img src="/assets/banners/free-case.png" alt="Бесплатный кейс" loading="lazy"/></button>;
-  const preview=c.items.filter(x=>!isStarPrize(x)).slice(0,3).map(x=>byId.get(x.gift_id)).filter(Boolean) as GiftItem[];
-  return <button className={`case-card theme-${c.theme} ${c.id==="free-case"?"case-card-free":""} ${c.banner?"has-banner":""}`} onClick={()=>{tap();onClick();}}>
-    {c.banner ? <div className="case-banner-art">
-      <img src={`/${c.banner}`} alt={c.name} loading="lazy"/>
-      <div className="case-banner-price">{c.price_stars===0?<span className="free-case-card-price">БЕСПЛАТНО</span>:<StarPrice value={c.price_stars}/>}</div>
-    </div> : <>
-      <div className="case-scene">
-        <div className="case-orb"/>
-        <div className="case-gifts">{preview.map((g,i)=><GiftImage key={g.id} gift={g} className={`case-gift gift-pos-${i}`}/>)}</div>
-        <div className="case-chest"><Package size={33}/><span>CG</span></div>
-        <span className="case-scene-glint"/>
-      </div>
-      <div className="case-card-info"><b>{c.name}</b>{c.price_stars===0?<span className="free-case-card-price">БЕСПЛАТНО</span>:<StarPrice value={c.price_stars}/>}</div>
-    </>}
-  </button>;
+  const preview=c.items.filter(x=>!isStarPrize(x)).map(x=>byId.get(x.gift_id)).filter(Boolean) as GiftItem[];
+  const free=c.id==="free-case";
+  return <motion.button whileTap={{scale:.98}} className={`case-card clean-case-card${free?" free-art-card":""}`} onClick={()=>{tap();onClick();}} aria-label={c.name}>
+    <div className="clean-case-art">{preview.length?<>{preview.slice(0,2).map((g,i)=><GiftImage key={g.id} gift={g} className={`case-art-${i}`}/>)}</>:<Gift size={52} strokeWidth={1.3}/>}</div>
+    <div className="clean-case-info"><b>{c.name}</b>{free?<span className="clean-case-free">Бесплатно</span>:<StarPrice value={c.price_stars}/>}</div>
+  </motion.button>;
 }
+
 function CaseDetail({c,opening,roulettePrizes,rouletteFastMode,openCount,fastMode,onFastModeChange,onCountChange,freeCaseRemainingMs,onOpen,onRouletteComplete}:{c:CaseItem;opening:boolean;roulettePrizes:CasePrize[]|null;rouletteFastMode:boolean;openCount:number;fastMode:boolean;onFastModeChange:(value:boolean)=>void;onCountChange:(count:number)=>void;freeCaseRemainingMs:number;onOpen:(fast:boolean)=>void;onRouletteComplete:()=>void}) {
   const {byId}=React.useContext(CatalogContext);
   const prizes=c.items.map(item=>({item,gift:byId.get(item.gift_id)})).sort((a,b)=>Number(isStarPrize(a.item))-Number(isStarPrize(b.item)));
@@ -1218,10 +1224,45 @@ function SeasonClock() {
   const units=[Math.floor(seconds/86400),Math.floor(seconds/3600)%24,Math.floor(seconds/60)%60,seconds%60];
   return <div className="leader-countdown">{["дни","часы","минуты","секунды"].map((unit,i)=><div key={unit}><b>{String(units[i]).padStart(2,"0")}</b><span>{unit}</span></div>)}</div>;
 }
-function LeadersScreen() {
-  const [expanded,setExpanded]=React.useState<number|null>(null);
+type LeaderEntry = {tg_id:number;name:string;photo_url:string|null;spent_stars:number;best_nft:GiftItem|null};
+type LeaderData = {entries:LeaderEntry[];me:{tg_id:number;spent_stars:number;best_nft:GiftItem|null}};
+type LeaderRow = {key:string;name:string;photo:string|null;total:number;seedIndex:number|null;gift:{name:string;src:string}|null;nft:GiftItem|null;tgId:number|null};
+
+function mergeLeaderRows(entries:LeaderEntry[]):LeaderRow[] {
+  // Keep the original table's names, amounts, avatars and gifts intact.
+  const original:LeaderRow[]=seasonNames.map((name,i)=>({
+    key:`original-${i}`,name,photo:`/assets/season-avatars/${i+1}.webp`,
+    total:300000-Math.round(i*(2040+i*6)),seedIndex:i,
+    gift:seasonCatalog[[0,5,14,1,3,7,4,2,9,6,8,10][i%12]],nft:null,tgId:null
+  }));
+  const real:LeaderRow[]=entries.map(entry=>({key:`user-${entry.tg_id}`,name:entry.name,
+    photo:entry.photo_url,total:entry.spent_stars,seedIndex:null,gift:null,nft:entry.best_nft,tgId:entry.tg_id}));
+  // Stable sort keeps original rows ahead at equal totals: a player must exceed the score.
+  return [...original,...real].sort((a,b)=>b.total-a.total).slice(0,seasonNames.length);
+}
+
+function LeadersScreen({token,photoUrl}:{token:string;photoUrl:string}) {
+  const [expanded,setExpanded]=React.useState<string|null>(null);
+  const [data,setData]=React.useState<LeaderData|null>(null);
+  const [failed,setFailed]=React.useState(false);
+  React.useEffect(()=>{
+    setData(null);setFailed(false);
+    if(!token)return;
+    let active=true;
+    let timer:number;
+    const refresh=async()=>{
+      try{const response=await api<LeaderData>("/api/leaders");if(active){setData(response);setFailed(false);}}
+      catch{if(active)setFailed(true);}
+      finally{if(active)timer=window.setTimeout(refresh,5000);}
+    };
+    void refresh();
+    return()=>{active=false;window.clearTimeout(timer);};
+  },[token]);
   const art=(i:number)=><img className="gift-image" src={topGifts[i].src} alt={topGifts[i].name} loading="lazy"/>;
-  const photo=tgUser()?.photo_url;
+  const rows=mergeLeaderRows(data?.entries||[]);
+  const me=data?.me;
+  const rank=me?rows.findIndex(row=>row.tgId===me.tg_id)+1:0;
+  const best=me?.best_nft;
   return <div className="page-stack leaderboard-screen">
     <section className="leader-hero">
       <div className="leader-hero-gifts">{heroGifts.map(i=><div className="leader-hero-gift" key={i}>{art(i)}</div>)}</div>
@@ -1231,17 +1272,15 @@ function LeadersScreen() {
     <section className="leader-bonus"><h2>Дополнительные призы</h2><p>Примеры призов для участников топ-100</p>
       <div className="leader-bonus-grid">{bonusGifts.map(([i,n])=><div className="leader-bonus-item" key={i}><div className="leader-bonus-image">{art(i)}</div><b>{n}</b><span>{topGifts[i].name}</span></div>)}</div>
     </section>
-    <div className="leader-you"><span className="leader-you-rank">—</span><div className="leader-avatar"><span>В</span>{photo&&<img src={photo} alt=""/>}</div><div className="leader-usercopy"><b>Вы</b></div><small>—</small></div>
+    <div className="leader-you"><span className="leader-you-rank">{rank||"—"}</span><div className="leader-avatar"><span>В</span>{photoUrl&&<img src={photoUrl} alt="" onError={e=>{e.currentTarget.style.display="none";}}/>}</div><div className="leader-usercopy"><b>Вы</b>{me?<><strong><CurrencyIcon/>{fmt(me.spent_stars)} <small>потрачено</small></strong><small>{best?`${best.name} · ${fmt(best.price_stars)} ⭐`:"Нет NFT"}</small></>:<small>{failed?"Не удалось загрузить статистику":token?"Загрузка…":"Войдите через Telegram"}</small>}</div>{best?<span className="leader-won-gift" title={`${best.name} · ${fmt(best.price_stars)} ⭐`}><GiftImage gift={best}/></span>:<small>—</small>}</div>
     <div className="leader-list-heading"><b>Таблица лидеров</b><span>{seasonNames.length} участников</span></div>
-    <div className="leader-list">{seasonNames.map((name,i)=>{
-      const giftIndex=[0,5,14,1,3,7,4,2,9,6,8,10][i%12];
-      const gift=seasonCatalog[giftIndex];
-      const total=300000-Math.round(i*(2040+i*6));
-      return <div key={name}><button type="button" className="leader-row season-row" aria-expanded={expanded===i} onClick={()=>setExpanded(expanded===i?null:i)}>
-        <span className="leader-rank">{i+1}</span><span className="leader-avatar"><img loading="lazy" src={'/assets/season-avatars/'+(i+1)+'.webp'} alt=""/></span>
+    <div className="leader-list">{rows.map((row,i)=>{
+      const {key,name,total,gift,nft}=row;
+      return <div key={key}><button type="button" className="leader-row season-row" aria-expanded={expanded===key} onClick={()=>setExpanded(expanded===key?null:key)}>
+        <span className="leader-rank">{i+1}</span><span className="leader-avatar">{row.seedIndex===null&&<span>{Array.from(name)[0]?.toUpperCase()||"?"}</span>}{row.photo&&<img loading="lazy" src={row.photo} alt="" onError={e=>{e.currentTarget.style.display="none";}}/>}</span>
         <span className="leader-usercopy"><b>{name}</b><strong><CurrencyIcon/>{fmt(total)}</strong></span>
-        <span className="leader-won-gift"><img loading="lazy" className="gift-image" src={gift.src} alt={gift.name}/></span></button>
-        {expanded===i&&<div className="season-detail"><b>{gift.name}</b><span>Выигрыши за сезон · {fmt(total)} ⭐</span><span>Состояние · {fmt(total)} ⭐</span></div>}
+        <span className="leader-won-gift">{gift?<img loading="lazy" className="gift-image" src={gift.src} alt={gift.name}/>:nft?<GiftImage gift={nft}/>:<small>—</small>}</span></button>
+        {expanded===key&&<div className="season-detail"><b>{gift?.name||nft?.name||"Нет NFT"}</b>{row.seedIndex!==null?<><span>Выигрыши за сезон · {fmt(total)} ⭐</span><span>Состояние · {fmt(total)} ⭐</span></>:<><span>Потрачено · {fmt(total)} ⭐</span>{nft&&<span>Самый дорогой NFT · {fmt(nft.price_stars)} ⭐</span>}</>}</div>}
       </div>;
     })}</div>
   </div>;
@@ -1591,6 +1630,10 @@ function CrashScreen({balance,setBalance,token,onToast}:{balance:number;setBalan
   </div>;
 }
 function MinesScreen({balance,setBalance,token,onToast}:{balance:number;setBalance:React.Dispatch<React.SetStateAction<number>>;token:string;onToast:(s:string)=>void}) {
+  const lock=useRef(false);
+  const [busy,setBusy]=useState(false);
+  const startRequest=()=>{if(lock.current)return false;lock.current=true;setBusy(true);return true;};
+  const endRequest=()=>{lock.current=false;setBusy(false);};
   const [size,setSize]=useState(5);
   const [mineCount,setMineCount]=useState(4);
   const [bet,setBet]=useState(100);
@@ -1614,15 +1657,17 @@ function MinesScreen({balance,setBalance,token,onToast}:{balance:number;setBalan
   const start=async()=>{
     if(!token){onToast("Открой бота заново в Telegram");return;}
     if(bet<25||bet>balance){onToast("Ставка минимум 25 ⭐ и не больше баланса");return;}
+    if(!startRequest())return;
     try{
       const res:any=await api("/api/mines/start",{bet,grid_size:size,mine_count:mineCount});
       setGameId(res.game_id);setBalance(res.balance);setMineSet([]);setOpened([]);
       setMultiplier(1);setLost(false);setStarted(true);tap();
-    }catch(e:any){onToast("Не удалось начать игру: "+e.message);}
+    }catch(e:any){onToast("Не удалось начать игру: "+e.message);}finally{endRequest();}
   };
   const reveal=async(i:number)=>{
     if(!started||opened.includes(i)||lost)return;
     if(token&&gameId){
+      if(!startRequest())return;
       try{
         const res:any=await api(`/api/mines/${gameId}/reveal`,{cell_index:i});
         if(res.hit_mine){
@@ -1631,7 +1676,7 @@ function MinesScreen({balance,setBalance,token,onToast}:{balance:number;setBalan
         } else {
           setOpened(res.opened||[]);setMultiplier(res.multiplier||1);tap();
         }
-      }catch(e:any){onToast("Не удалось открыть клетку: "+e.message);}
+      }catch(e:any){onToast("Не удалось открыть клетку: "+e.message);}finally{endRequest();}
       return;
     }
     onToast("Активная игра не найдена на сервере");
@@ -1639,11 +1684,12 @@ function MinesScreen({balance,setBalance,token,onToast}:{balance:number;setBalan
   const cashout=async()=>{
     if(!started||!opened.length)return;
     if(token&&gameId){
+      if(!startRequest())return;
       try{
         const res:any=await api(`/api/mines/${gameId}/cashout`,{});
         setBalance(res.balance);setStarted(false);setGameId(null);
         onToast(`Забрал ${fmt(res.payout)} ⭐ · x${Number(res.multiplier).toFixed(2)}`);tap();
-      }catch(e:any){onToast("Не удалось забрать выигрыш: "+e.message);}
+      }catch(e:any){onToast("Не удалось забрать выигрыш: "+e.message);}finally{endRequest();}
       return;
     }
     onToast("Активная игра не найдена на сервере");
@@ -1652,18 +1698,18 @@ function MinesScreen({balance,setBalance,token,onToast}:{balance:number;setBalan
   return <div className="page-stack">
     <div className="page-title"><h1>Мины</h1><p>Открывай безопасные клетки и увеличивай множитель</p></div>
     <div className="mines-board" style={{gridTemplateColumns:`repeat(${size},1fr)`}}>
-      {Array.from({length:size*size},(_,i)=><motion.button whileTap={{scale:.94}} key={i} className={`mine-cell ${opened.includes(i)?"safe":""} ${lost&&mineSet.includes(i)?"mine":""}`} onClick={()=>reveal(i)} disabled={!started||opened.includes(i)||lost}>
+      {Array.from({length:size*size},(_,i)=><motion.button whileTap={{scale:.94}} key={i} className={`mine-cell ${opened.includes(i)?"safe":""} ${lost&&mineSet.includes(i)?"mine":""}`} onClick={()=>reveal(i)} disabled={busy||!started||opened.includes(i)||lost}>
         {opened.includes(i)?<Gift size={20}/>:lost&&mineSet.includes(i)?<Bomb size={21}/>:<span>?</span>}
       </motion.button>)}
     </div>
     <div className="bet-panel">
-      <div className="control-row"><b>Поле</b><div className="segmented">{[3,5,7].map(x=><button className={size===x?"active":""} onClick={()=>{if(!started){setSize(x);setMineCount(Math.max(4,Math.min(mineCount,x*x-1)));}}} key={x}>{x}×{x}</button>)}</div></div>
+      <div className="control-row"><b>Поле</b><div className="segmented">{[3,5,7].map(x=><button className={size===x?"active":""} onClick={()=>{if(!started&&!busy){setSize(x);setMineCount(Math.max(4,Math.min(mineCount,x*x-1)));}}} key={x}>{x}×{x}</button>)}</div></div>
       <div className="control-row"><b>Количество мин</b><strong>{mineCount}</strong></div>
-      <input className="range" type="range" min="4" max={size*size-1} value={mineCount} disabled={started} onChange={e=>setMineCount(Number(e.target.value))}/>
+      <input className="range" type="range" min="4" max={size*size-1} value={mineCount} disabled={started||busy} onChange={e=>setMineCount(Number(e.target.value))}/>
       <div className="control-row"><label>Ставка</label><strong>{bet} ⭐</strong></div>
-      <input className="amount-input" type="number" min="25" value={bet} disabled={started} onChange={e=>setBet(Number(e.target.value))}/>
+      <input className="amount-input" type="number" min="25" value={bet} disabled={started||busy} onChange={e=>setBet(Number(e.target.value))}/>
       <div className="mines-stats"><span>Безопасно: <b>{safe}</b></span><span>Множитель: <b>x{multiplier}</b></span></div>
-      {!started?<Button onClick={lost?reset:start}>{lost?"Новая игра":"Начать игру"}</Button>:<Button onClick={cashout} disabled={!opened.length}>Забрать {fmt(bet*multiplier)} ⭐</Button>}
+      {!started?<Button disabled={busy} onClick={lost?reset:start}>{lost?"Новая игра":"Начать игру"}</Button>:<Button onClick={cashout} disabled={busy||!opened.length}>Забрать {fmt(bet*multiplier)} ⭐</Button>}
     </div>
     <div className="info-note">Минимум 4 мины. Чем больше мин и открытых безопасных клеток, тем выше множитель. Результат проверяется сервером.</div>
   </div>;

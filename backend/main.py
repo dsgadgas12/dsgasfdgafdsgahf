@@ -7,18 +7,21 @@ from typing import Optional
 
 import jwt
 import httpx
-from fastapi import FastAPI, HTTPException, Depends, Header
+from fastapi import FastAPI, HTTPException, Depends, Header, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
+from backend.gram_deposits import GramDeposits
 
 BASE = Path(__file__).resolve().parent
 PROJECT = BASE.parent
 load_dotenv(PROJECT / ".env")
 DB_PATH = Path(os.getenv("DATABASE_PATH", str(BASE / "data" / "cloudegift.sqlite3")))
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
-JWT_SECRET = os.getenv("JWT_SECRET", "CHANGE_ME_BEFORE_DEPLOYMENT")
+JWT_SECRET = os.getenv("JWT_SECRET", "").strip()
+if not JWT_SECRET or JWT_SECRET == "CHANGE_ME_BEFORE_DEPLOYMENT":
+    JWT_SECRET = hmac.new(b"CloudeGift JWT v1", BOT_TOKEN.encode(), hashlib.sha256).hexdigest() if BOT_TOKEN else secrets.token_hex(32)
 WEBAPP_URL = os.getenv("WEBAPP_URL", "https://example.com")
 BOT_USERNAME = os.getenv("BOT_USERNAME", "").strip().lstrip("@")
 GRAM_WALLET_ADDRESS = (os.getenv("GRAM_WALLET_ADDRESS") or "UQD2v-fRnsSr8Jov3dp4hRa7vxZbtJVqJaZKrw0EhpEgo0Os").strip()
@@ -30,6 +33,8 @@ ADMIN_IDS = {x.strip() for x in os.getenv("ADMIN_TG_IDS", "").split(",") if x.st
 GIFTS_FILE = BASE / "catalog" / "gifts.json"
 CASES_FILE = BASE / "catalog" / "cases.json"
 
+APP_BUILD = "20261129-deploy-04"
+
 app = FastAPI(title="CloudeGift API", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
@@ -38,6 +43,19 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@app.middleware("http")
+async def frontend_cache_control(request: Request, call_next):
+    # Always revalidate the app shell; hashed static assets may be cached normally.
+    response = await call_next(request)
+    path = request.url.path
+    if path in ("/", "/index.html", "/health") or response.headers.get("content-type", "").startswith("text/html"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+        response.headers["X-App-Build"] = APP_BUILD
+    return response
+
 
 @contextmanager
 def connect():
@@ -200,9 +218,17 @@ def init_db():
                             (c["id"],item["gift_id"],item["weight_bp"]))
         con.execute("DELETE FROM promos WHERE code='CLOUDYSTART'")
 
+gram_deposits = GramDeposits(connect, GRAM_WALLET_ADDRESS)
+
 @app.on_event("startup")
-def startup():
+async def startup():
     init_db()
+    gram_deposits.init_db()
+    gram_deposits.start()
+
+@app.on_event("shutdown")
+async def shutdown():
+    await gram_deposits.stop()
 
 def verify_init_data(init_data: str):
     if not BOT_TOKEN:
@@ -216,7 +242,7 @@ def verify_init_data(init_data: str):
         if not hmac.compare_digest(calculated, received_hash):
             raise ValueError("bad hash")
         auth_date = int(pairs.get("auth_date","0"))
-        if time.time()-auth_date > 86400:
+        if not -60 <= time.time()-auth_date <= 86400:
             raise ValueError("expired initData")
         user = json.loads(pairs["user"])
         return user
@@ -286,21 +312,16 @@ def get_free_case_subscription(tg_id: int):
 
 
 def get_free_case_task_state(tg_id: int):
-    with connect() as con:
-        row = con.execute(
-            "SELECT shares_sent FROM free_case_task_progress WHERE tg_id=?", (tg_id,)
-        ).fetchone()
-    shares_sent = min(3, int(row["shares_sent"]) if row else 0)
     channel = get_free_case_subscription(tg_id)
-    share_complete = shares_sent >= 3
     return {
-        "shares_sent": shares_sent,
-        "share_required": 3,
-        "share_complete": share_complete,
+        # Retain compatibility with older cached clients, but sharing is no longer required.
+        "shares_sent": 0,
+        "share_required": 0,
+        "share_complete": True,
         "channel_configured": channel["configured"],
         "subscribed": channel["subscribed"],
         "channel_url": FREE_CASE_CHANNEL_URL,
-        "tasks_complete": share_complete and channel["subscribed"],
+        "tasks_complete": channel["configured"] and channel["subscribed"],
     }
 
 
@@ -372,9 +393,13 @@ def public_config():
     return {"gram_wallet_address": GRAM_WALLET_ADDRESS}
 
 
+@app.get("/api/payments/gram")
+def gram_deposit_info(user=Depends(current_user)):
+    return gram_deposits.info(user["tg_id"])
+
 @app.get("/health")
 def health():
-    return {"ok":True,"service":"CloudeGift API","time":now()}
+    return {"ok":True,"service":"CloudeGift API","time":now(),"build":APP_BUILD}
 
 @app.post("/api/auth/telegram")
 def auth(body: AuthBody):
@@ -399,10 +424,53 @@ def auth(body: AuthBody):
 @app.get("/api/me")
 def me(user=Depends(current_user)):
     with connect() as con:
+        con.execute("BEGIN")
+        account = dict(user)
+        account["balance"] = con.execute("SELECT balance FROM users WHERE tg_id=?",(user["tg_id"],)).fetchone()[0]
         inv=con.execute("""SELECT i.id AS inventory_id,i.gift_id,i.acquired_at,g.name,g.price_stars,g.image,g.rarity
           FROM inventory i JOIN gifts g ON g.id=i.gift_id WHERE i.tg_id=? AND i.status='owned' ORDER BY i.id DESC""",
           (user["tg_id"],)).fetchall()
-    return {"user":user,"inventory":[dict(x) for x in inv]}
+        deposits=con.execute("""SELECT id,type,amount,created_at FROM transactions
+          WHERE tg_id=? AND type IN ('deposit','gram_deposit') AND amount>0 AND currency='XTR' AND status='completed'
+          ORDER BY id DESC LIMIT 100""",(user["tg_id"],)).fetchall()
+    return {"user":account,"inventory":[dict(x) for x in inv],"recent_deposits":[dict(x) for x in deposits],"deposit_cursor":deposits[0]["id"] if deposits else 0}
+
+# Gross recorded Star spending: purchases and stakes, not cash withdrawals,
+# deposits, reward credits, administrative adjustments or failed transactions.
+LEADER_SPEND_TYPES = ("case_open", "shop_buy", "slots_spin", "mines_bet", "crash_bet")
+
+
+@app.get("/api/leaders")
+def leaders(user=Depends(current_user)):
+    placeholders = ",".join("?" for _ in LEADER_SPEND_TYPES)
+    spending = f"amount < 0 AND currency = 'XTR' AND status = 'completed' AND type IN ({placeholders})"
+    with connect() as con:
+        con.execute("BEGIN")
+        rows = con.execute(f"""SELECT u.tg_id, u.first_name, u.last_name, u.username, u.photo_url,
+            SUM(-t.amount) AS spent_stars
+            FROM transactions t JOIN users u ON u.tg_id=t.tg_id
+            WHERE u.is_banned=0 AND {spending}
+            GROUP BY u.tg_id ORDER BY spent_stars DESC, u.tg_id ASC LIMIT 100""",
+            LEADER_SPEND_TYPES).fetchall()
+        own = con.execute(f"""SELECT COALESCE(SUM(-amount),0) FROM transactions
+            WHERE tg_id=? AND {spending}""", (user["tg_id"], *LEADER_SPEND_TYPES)).fetchone()[0]
+
+        def best_nft(tg_id):
+            gift = con.execute("""SELECT g.id,g.name,g.price_stars,g.image,g.rarity,g.image_status
+                FROM inventory i JOIN gifts g ON g.id=i.gift_id
+                WHERE i.tg_id=? AND i.status='owned' AND COALESCE(g.image_status,'')!='star'
+                AND g.id NOT LIKE 'stars-%'
+                ORDER BY g.price_stars DESC, i.id ASC LIMIT 1""", (tg_id,)).fetchone()
+            return dict(gift) if gift else None
+
+        entries = []
+        for row in rows:
+            name = " ".join(part for part in (row["first_name"], row["last_name"]) if part).strip()
+            entries.append({"tg_id": row["tg_id"], "name": name or row["username"] or "Пользователь",
+                "photo_url": row["photo_url"], "spent_stars": row["spent_stars"], "best_nft": best_nft(row["tg_id"])})
+        me = {"tg_id": user["tg_id"], "spent_stars": own, "best_nft": best_nft(user["tg_id"])}
+    return {"entries": entries, "me": me}
+
 
 @app.get("/api/catalog/gifts")
 def catalog():
@@ -656,7 +724,7 @@ def open_free_case(user=Depends(current_user)):
     tasks = get_free_case_task_state(user["tg_id"])
     if not tasks["channel_configured"]:
         raise HTTPException(503, "Канал бесплатного кейса ещё не настроен")
-    if not tasks["share_complete"] or not tasks["subscribed"]:
+    if not tasks["subscribed"]:
         raise HTTPException(403, "Сначала выполни условия бесплатного кейса")
 
     with connect() as con:

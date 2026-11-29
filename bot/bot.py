@@ -1,5 +1,6 @@
 import os, asyncio, logging
 from dotenv import load_dotenv
+from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart, Command
 from aiogram.filters.command import CommandObject
@@ -19,7 +20,7 @@ import sys
 PROJECT_ROOT=os.path.abspath(os.path.join(os.path.dirname(__file__),".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0,PROJECT_ROOT)
-from backend.main import add_stars_from_payment, init_db
+from backend.main import add_stars_from_payment, init_db, APP_BUILD
 
 bot=Bot(TOKEN,default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp=Dispatcher()
@@ -27,10 +28,13 @@ dp=Dispatcher()
 @dp.message(CommandStart())
 async def start(message:Message, command:CommandObject):
     payload=command.args or ""
-    url=WEBAPP_URL
+    parts=urlsplit(WEBAPP_URL)
+    params=[(k,v) for k,v in parse_qsl(parts.query,keep_blank_values=True) if k!="v"]
+    params.append(("v",APP_BUILD))
     if payload and payload.startswith("ref_"):
-        separator="&" if "?" in url else "?"
-        url=f"{url}{separator}startapp={payload}"
+        params=[(k,v) for k,v in params if k!="startapp"]
+        params.append(("startapp",payload))
+    url=urlunsplit(parts._replace(query=urlencode(params)))
     keyboard=InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="☁️ Открыть CloudeGift",web_app=WebAppInfo(url=url))
     ]])
