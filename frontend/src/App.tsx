@@ -7,10 +7,10 @@ import {
   Search, Settings, Shield, ShoppingBag, Sparkles, Star, Trophy, UserCircle,
   Wallet, X, Zap, Snowflake, Flame, Sun, Cloud, Copy, Package, RotateCcw,
   TrendingUp, Headphones, BookOpen, Globe, Ticket, Clock3, Plane,
-  CheckCircle2, XCircle, CalendarDays, ArrowDownToLine, CircleDollarSign, Mail, Bot, ArrowUpRight, ArrowDownUp, ChevronDown
+  CheckCircle2, XCircle, CalendarDays, ArrowDownToLine, CircleDollarSign, Mail, Bot, ArrowUpRight, ArrowDownUp
 } from "lucide-react";
 import { api, setAuthToken, accountSnapshot } from "./api";
-import TgsSticker from "./components/TgsSticker";
+
 
 type GiftItem = {
   id: string; name: string; price_stars: number;
@@ -37,6 +37,34 @@ type CrashState = {
 };
 type OwnedGift = { uid: string; giftId: string; acquiredAt: number };
 type Page = "games"|"leaders"|"shop"|"profile"|"cases"|"case-detail"|"free-case"|"upgrade"|"slots"|"crash"|"mines"|"admin";
+type PaymentMethod = "gram"|"stars"|"gift";
+const UI_BUILD = "20261129-deploy-09-ui";
+const NAV_PAGES: Page[] = ["games","leaders","shop","profile","cases"];
+// Store only navigation preferences, never balances, inventory, credentials or payment results.
+function readUiSession():{page:Page;method:PaymentMethod;topup:boolean} {
+  const fallback={page:"games" as Page,method:"stars" as PaymentMethod,topup:false};
+  try {
+    const id=window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
+    if(!id)return fallback;
+    const saved=JSON.parse(sessionStorage.getItem(`cg_ui_v7_${id}`)||"null");
+    if(!saved)return fallback;
+    const page:Page=NAV_PAGES.includes(saved.page)?saved.page:"games";
+    const method:PaymentMethod=["gram","stars","gift"].includes(saved.method)?saved.method:"stars";
+    return {page,method,topup:saved.topup===true};
+  }catch{return fallback;}
+}
+function saveUiSession(page:Page,method:PaymentMethod,topup:boolean){
+  try{
+    const id=window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
+    if(id)sessionStorage.setItem(`cg_ui_v7_${id}`,JSON.stringify({page:NAV_PAGES.includes(page)?page:"games",method,topup:topup&&NAV_PAGES.includes(page)}));
+  }catch{}
+}
+let modalScrollLocks=0;
+let modalBodyOverflow="",modalHtmlOverflow="";
+function lockModalScroll(){
+  if(modalScrollLocks++===0){modalBodyOverflow=document.body.style.overflow;modalHtmlOverflow=document.documentElement.style.overflow;document.body.style.overflow="hidden";document.documentElement.style.overflow="hidden";}
+  return ()=>{if(--modalScrollLocks===0){document.body.style.overflow=modalBodyOverflow;document.documentElement.style.overflow=modalHtmlOverflow;}};
+}
 
 type Catalog = { gifts: GiftItem[]; cases: CaseItem[]; byId: Map<string, GiftItem> };
 const emptyCatalog: Catalog = { gifts: [], cases: [], byId: new Map() };
@@ -206,19 +234,21 @@ function CaseMultiPreview({c,count}:{c:CaseItem;count:number}) {
 }
 
 function Button({children,onClick,kind="primary",disabled=false}:{children:React.ReactNode;onClick:()=>void;kind?:"primary"|"white"|"ghost"|"danger";disabled?:boolean}) {
-  return <motion.button className={`btn btn-${kind}`} whileTap={disabled?undefined:{scale:.97}} transition={{type:"spring",stiffness:380,damping:28}} onClick={onClick} disabled={disabled}>{children}</motion.button>;
+  return <motion.button type="button" className={`btn btn-${kind}`} whileTap={disabled?undefined:{scale:.97}} transition={{type:"spring",stiffness:380,damping:28}} onClick={onClick} disabled={disabled}>{children}</motion.button>;
 }
-function Modal({children,onClose,title="CloudeGift"}:{children:React.ReactNode;onClose:()=>void;title?:string}) {
+function Modal({children,onClose,title="CloudeGift",className=""}:{children:React.ReactNode;onClose:()=>void;title?:string;className?:string}) {
   const reduced=useReducedMotion();
+  const isPlayerSheet=className==="player-stats-modal";
   const cardRef=useRef<HTMLDivElement>(null);
   const closeRef=useRef(onClose);
   closeRef.current=onClose;
   useEffect(()=>{
     const previous=document.activeElement as HTMLElement|null;
-    const overflow=document.body.style.overflow;
-    document.body.style.overflow="hidden";
-    cardRef.current?.focus();
+    const unlock=lockModalScroll();
+    cardRef.current?.focus({preventScroll:true});
     const handleKey=(event:KeyboardEvent)=>{
+      const dialogs=document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+      if(dialogs[dialogs.length-1]!==cardRef.current)return;
       if(event.key==="Escape"){event.preventDefault();event.stopPropagation();closeRef.current();}
       if(event.key!=="Tab")return;
       const elements=Array.from(cardRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]')||[]).filter(el=>el.getClientRects().length>0);
@@ -228,11 +258,11 @@ function Modal({children,onClose,title="CloudeGift"}:{children:React.ReactNode;o
       else if(!event.shiftKey&&(document.activeElement===last||document.activeElement===cardRef.current)){event.preventDefault();first.focus();}
     };
     document.addEventListener("keydown",handleKey);
-    return()=>{document.body.style.overflow=overflow;document.removeEventListener("keydown",handleKey);if(previous?.isConnected)previous.focus({preventScroll:true});};
+    return()=>{unlock();document.removeEventListener("keydown",handleKey);if(modalScrollLocks===0&&previous?.isConnected)previous.focus({preventScroll:true});};
   },[]);
-  return <motion.div className="modal-backdrop" initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} transition={{duration:reduced?0:.28}} onClick={onClose}>
-    <motion.div ref={cardRef} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} className="modal-card" initial={{opacity:0,y:reduced?0:48,scale:reduced?1:.97}} animate={{opacity:1,y:0,scale:1}} exit={{opacity:0,y:reduced?0:30,scale:reduced?1:.985}} transition={{type:"spring",stiffness:300,damping:32,mass:1}} onClick={e=>e.stopPropagation()}>
-      <span className="sheet-grabber" aria-hidden="true"/><button className="modal-close" aria-label="Закрыть" onClick={onClose}><X size={19}/></button>
+  return <motion.div className={`modal-backdrop${isPlayerSheet?" player-stats-backdrop":""}`} initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} transition={{duration:reduced?0:.28}} onClick={onClose}>
+    <motion.div ref={cardRef} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} className={`modal-card ${className}`} initial={{opacity:isPlayerSheet?1:0,y:reduced?0:isPlayerSheet?"100%":48,scale:reduced||isPlayerSheet?1:.97}} animate={{opacity:1,y:0,scale:1}} exit={{opacity:isPlayerSheet?1:0,y:reduced?0:isPlayerSheet?"100%":30,scale:reduced||isPlayerSheet?1:.985}} transition={reduced?{duration:0}:isPlayerSheet?{y:{type:"spring",stiffness:290,damping:30,mass:.9},opacity:{duration:.2}}:{type:"spring",stiffness:300,damping:32,mass:1}} onClick={e=>e.stopPropagation()}>
+      {!isPlayerSheet&&<><span className="sheet-grabber" aria-hidden="true"/><button className="modal-close" aria-label="Закрыть" onClick={onClose}><X size={19}/></button></>}
       {children}
     </motion.div>
   </motion.div>;
@@ -246,10 +276,14 @@ export default function App() {
     try{sessionStorage.setItem("cg_intro_seen","1");}catch{}
     setIntroVisible(false);
   },[]);
-  const [page,setPage]=useState<Page>("games");
+  const [initialUi]=useState(readUiSession);
+  const [page,setPage]=useState<Page>(initialUi.page);
+  const [menuOpen,setMenuOpen]=useState(false);
+  const menuToggleRef=useRef<HTMLButtonElement|null>(null);
   const [pageHistory,setPageHistory]=useState<Page[]>([]);
   const [activeCase,setActiveCase]=useState<CaseItem|null>(null);
   const [modalGift,setModalGift]=useState<GiftItem|null>(null);
+  const [leaderSelection,setLeaderSelection]=useState<{row:LeaderRow;rank:number}|null>(null);
   const [modalInventoryUid,setModalInventoryUid]=useState("");
   const [upgradeInitialUid,setUpgradeInitialUid]=useState("");
   const [resultGift,setResultGift]=useState<GiftItem|null>(null);
@@ -284,8 +318,8 @@ export default function App() {
   const [sort,setSort]=useState<"asc"|"desc">("asc");
   const [rarityFilter,setRarityFilter]=useState("Все");
   const [promo,setPromo]=useState("");
-  const [topupOpen,setTopupOpen]=useState(false);
-  const [topupMethod,setTopupMethod]=useState<"gram"|"stars"|"gift">("gram");
+  const [topupOpen,setTopupOpen]=useState(initialUi.topup);
+  const [topupMethod,setTopupMethod]=useState<PaymentMethod>(initialUi.method);
   const [topupAmount,setTopupAmount]=useState("1000");
   const [gramAmount,setGramAmount]=useState("10");
   const [gramInfo,setGramInfo]=useState<DepositInfo|null>(null);
@@ -319,6 +353,8 @@ export default function App() {
   const userId = profile?.tg_id || user?.id || "";
   const photoUrl = profile?.photo_url || user?.photo_url || "";
   const adminAllowed = isAdmin;
+
+  useEffect(()=>{if(authStatus==="ready")saveUiSession(page,topupMethod,topupOpen);},[authStatus,page,topupMethod,topupOpen]);
 
   useEffect(()=>{
     tg?.ready();
@@ -454,7 +490,9 @@ export default function App() {
     setBalance(me.user.balance);
     setInventory((me.inventory||[]).map((x:any)=>({uid:String(x.inventory_id),giftId:x.gift_id,acquiredAt:Date.parse(x.acquired_at)})));
   };
-  const showTopup=()=>{if(gamePresentation.current.busy)return;setTopupMethod("stars");setTopupOpen(true);};
+  const showTopup=()=>{if(gamePresentation.current.busy||actionLock.current)return;setMenuOpen(false);setTopupOpen(true);};
+  const choosePaymentMethod=(method:PaymentMethod)=>{setTopupMethod(method);saveUiSession(page,method,true);};
+  const closeTopup=()=>{setTopupOpen(false);saveUiSession(page,topupMethod,false);};
   const showGiftTopup=()=>{setTopupMethod("gift");setTopupOpen(true);};
   const copyText=async(value:string,label:string)=>{
     try{await navigator.clipboard.writeText(value);notify(`${label} скопирован`);}
@@ -479,14 +517,16 @@ export default function App() {
 
   const go=(p:Page)=>{
     if(opening||upgradeBusy||gamePresentation.current.busy||actionLock.current){notify("Дождитесь результата");return;}
+    setMenuOpen(false);
     tap();
     if(p!==page)setPageHistory(old=>[...old,page]);
     window.scrollTo({top:0,behavior:"instant"});
     setPage(p);
     if(p!=="case-detail")setActiveCase(null);
   };
-  const goRoot=(p:Page)=>{if(opening||upgradeBusy||gamePresentation.current.busy||actionLock.current){notify("Дождитесь результата");return;}tap();setPageHistory([]);setPage(p);setActiveCase(null);window.scrollTo({top:0,behavior:"instant"});};
+  const goRoot=(p:Page)=>{if(opening||upgradeBusy||gamePresentation.current.busy||actionLock.current){notify("Дождитесь результата");return;}setMenuOpen(false);tap();setPageHistory([]);setPage(p);setActiveCase(null);window.scrollTo({top:0,behavior:"instant"});};
   const goBack=()=>{
+    if(menuOpen){setMenuOpen(false);return;}
     if(opening||upgradeBusy||gamePresentation.current.busy||actionLock.current){notify("Дождитесь результата");return;}
     tap();
     const previous=pageHistory[pageHistory.length-1];
@@ -500,14 +540,31 @@ export default function App() {
   };
   useEffect(()=>{
     const back=tg?.BackButton;
-    if(page!=="games"){
+    if(topupOpen||withdrawOpen||modalGift||leaderSelection||resultGift||resultStars!==null||batchResults||freeCaseModalOpen||menuOpen||page!=="games"){
       back?.show();
-      const handleBack=()=>goBack();
+      const handleBack=()=>{
+        if(topupOpen){closeTopup();return;}
+        if(withdrawOpen){setWithdrawOpen(false);return;}
+        if(modalGift){setModalGift(null);setModalInventoryUid("");return;}
+        if(leaderSelection){setLeaderSelection(null);return;}
+        if(resultGift){setResultGift(null);return;}
+        if(resultStars!==null){setResultStars(null);return;}
+        if(batchResults){setBatchResults(null);return;}
+        if(freeCaseModalOpen){setFreeCaseModalOpen(false);return;}
+        if(menuOpen){setMenuOpen(false);menuToggleRef.current?.focus({preventScroll:true});return;}
+        goBack();
+      };
       back?.onClick(handleBack);
       return()=>{back?.offClick(handleBack);back?.hide();};
     }
     back?.hide();
-  },[page,pageHistory,opening,upgradeBusy,actionBusy]);
+  },[page,pageHistory,opening,upgradeBusy,actionBusy,topupOpen,topupMethod,withdrawOpen,modalGift,leaderSelection,resultGift,resultStars,batchResults,freeCaseModalOpen,menuOpen]);
+  useEffect(()=>{
+    if(!menuOpen)return;
+    const escape=(event:KeyboardEvent)=>{if(event.key==="Escape"&&!event.defaultPrevented){event.preventDefault();setMenuOpen(false);menuToggleRef.current?.focus({preventScroll:true});}};
+    document.addEventListener("keydown",escape);
+    return()=>document.removeEventListener("keydown",escape);
+  },[menuOpen]);
   const openGiftModal=(gift:GiftItem,inventoryUid="")=>{if(!token)return;setModalGift(gift);setModalInventoryUid(inventoryUid);};
 
   const openFreeCaseTasks=async()=>{
@@ -732,13 +789,18 @@ export default function App() {
   }
 
   const nav=[
-    {id:"games" as Page,label:"Игры",icon:Gamepad2},
-    {id:"leaders" as Page,label:"Лидеры",icon:Trophy},
+    {id:"games" as Page,label:"Главная",icon:Grid3X3},
     {id:"shop" as Page,label:"Магазин",icon:ShoppingBag},
-    {id:"profile" as Page,label:"Профиль",icon:UserCircle},
+    {id:"leaders" as Page,label:"Лидеры",icon:Trophy},
+    {id:"cases" as Page,label:"Кейсы",icon:Gift},
   ];
+  const toggleMenu=()=>{tap();setMenuOpen(open=>!open);};
+  const openNews=()=>{
+    setMenuOpen(false);tap();
+    openTelegramUrl("https://t.me/CloudeCaseNews");
+  };
 
-  return <CatalogContext.Provider value={catalog}><MotionConfig reducedMotion="user"><div className={`app-shell ${page==="profile"?"is-profile":""}`}>
+  return <CatalogContext.Provider value={catalog}><MotionConfig reducedMotion="user"><div data-ui-build={UI_BUILD} className={`app-shell ${page==="profile"?"is-profile":""}`}>
     <header className="topbar">
       <button className="brand" type="button" aria-label="CloudeGift — на главную" onClick={()=>goRoot("games")}>
         <img className="brand-logo" src="/assets/cloudegift-logo.png" alt="CloudeGift" />
@@ -764,8 +826,8 @@ export default function App() {
       {page==="free-case" && <FreeCasesScreen onChoose={(c)=>{setActiveCase(c);setCaseOpenCount(1);setCaseFastMode(false);go("case-detail");}}/>}
       {page==="case-detail" && activeCase && <CaseDetail c={activeCase} opening={opening} roulettePrizes={roulettePrizes} rouletteFastMode={rouletteFastMode} openCount={caseOpenCount} fastMode={caseFastMode} onFastModeChange={setCaseFastMode} onCountChange={setCaseOpenCount} freeCaseRemainingMs={freeCaseRemainingMs} onOpen={(fast)=>openCase(activeCase,fast)} onRouletteComplete={finishRoulette}/>}
       {page==="shop" && <ShopScreen items={shopItems} search={search} setSearch={setSearch} sort={sort} setSort={setSort} rarity={rarityFilter} setRarity={setRarityFilter} onGift={(g)=>openGiftModal(g)} />}
-      {page==="leaders" && <LeadersScreen token={token} photoUrl={photoUrl}/>}
-      {page==="profile" && <ProfileScreen onShop={()=>goRoot("shop")} name={displayName} photoUrl={photoUrl} balance={balance} inventory={inventory} onTopup={showTopup} onWithdraw={startStarsWithdrawal} onGift={(g,uid)=>openGiftModal(g,uid)} onAdmin={()=>go("admin")} isAdmin={adminAllowed}/> }
+      {page==="leaders" && <LeadersScreen token={token} photoUrl={photoUrl} onSelect={(row,rank)=>{tap();setLeaderSelection({row,rank});}}/>}
+      {page==="profile" && <ProfileScreen token={token} userId={userId} onCases={()=>go("cases")} onLeaders={()=>goRoot("leaders")} name={displayName} photoUrl={photoUrl} balance={balance} inventory={inventory} onTopup={showTopup} onWithdraw={startStarsWithdrawal} onGift={(g,uid)=>openGiftModal(g,uid)} onAdmin={()=>go("admin")} isAdmin={adminAllowed}/> }
       {page==="upgrade" && <UpgradeScreen inventory={inventory} initialUid={upgradeInitialUid} token={token} onBack={goBack} onRemove={removeOwned} onAdd={addOwned} onToast={notify} onBusy={setGameBusy}/>}
       {page==="slots" && <SlotsScreen balance={balance} setBalance={setBalance} token={token} onToast={notify} onPrize={addOwned} onBusy={setGameBusy}/>}
       {page==="mines" && <MinesScreen balance={balance} setBalance={setBalance} token={token} onToast={notify}/>}
@@ -773,14 +835,29 @@ export default function App() {
     </motion.div></AnimatePresence>
     </main>
 
-    {["games","leaders","shop","profile"].includes(page) && <nav className="bottom-nav" aria-label="Основная навигация">
-      {nav.map(n=><button key={n.id} aria-current={page===n.id?"page":undefined} className={page===n.id?"active":""} onClick={()=>goRoot(n.id)}>
-        {page===n.id&&<motion.span className="nav-active-pill" layoutId="navigation-pill" transition={{type:"spring",stiffness:360,damping:34}}/>}<n.icon size={21} strokeWidth={1.8}/><span className="nav-label">{n.label}</span>
-      </button>)}
-    </nav>}
-
+    {NAV_PAGES.includes(page) && <>
+      <AnimatePresence>{menuOpen&&<motion.div key="nav-scrim" className="nav-v9-scrim" aria-hidden="true" onClick={()=>setMenuOpen(false)} initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} transition={{duration:reducedMotion?0:.18}}/>}</AnimatePresence>
+      <div className="nav-v9-dock">
+        <AnimatePresence initial={false}>{menuOpen&&<motion.nav id="quick-menu" key="quick-menu" className="nav-v9-extra" aria-label="Дополнительная навигация" initial={{opacity:0,y:reducedMotion?0:26,scale:reducedMotion?1:.94}} animate={{opacity:1,y:0,scale:1}} exit={{opacity:0,y:reducedMotion?0:18,scale:reducedMotion?1:.96}} transition={reducedMotion?{duration:0}:{type:"spring",stiffness:390,damping:33,mass:.85}}>
+          <button type="button" onClick={()=>go("upgrade")}><TrendingUp size={22} strokeWidth={2}/><span>Апгрейд</span></button>
+          <button type="button" onClick={openNews}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4 20-7Z"/><path d="M22 2 11 13"/></svg><span>Новости</span></button>
+          <button type="button" className={page==="profile"?"active":""} aria-current={page==="profile"?"page":undefined} onClick={()=>goRoot("profile")}><UserCircle size={23} strokeWidth={2}/><span>Профиль</span></button>
+        </motion.nav>}</AnimatePresence>
+        <nav className="bottom-nav nav-v9-main" aria-label="Основная навигация">
+          {nav.map(n=><button type="button" key={n.id} aria-current={page===n.id?"page":undefined} className={`${page===n.id?"active":""}${n.id==="leaders"?" nav-v9-center":""}`} onClick={()=>goRoot(n.id)}>
+            {page===n.id&&n.id!=="leaders"&&<motion.span className="nav-active-pill" layoutId="navigation-pill" transition={{type:"spring",stiffness:360,damping:34}}/>}<n.icon size={n.id==="leaders"?26:21} strokeWidth={2}/><span className="nav-label">{n.label}</span>
+          </button>)}
+          <button type="button" ref={menuToggleRef} className={`nav-v9-toggle${menuOpen?" menu-open":""}${page==="profile"?" profile-active":""}`} aria-expanded={menuOpen} aria-controls="quick-menu" aria-label={menuOpen?"Закрыть меню":"Меню"} onClick={toggleMenu}>
+            <motion.span className="nav-v9-menu-glyph" initial={false} animate={{rotate:reducedMotion?0:menuOpen?90:0}} transition={{type:"spring",stiffness:380,damping:28}}>{menuOpen?<X size={23} strokeWidth={2.2}/>:<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h10"/></svg>}</motion.span><span className="nav-label">Меню</span>
+          </button>
+        </nav>
+      </div>
+    </>}
+    </div>
+    <div className="app-overlays">
     <AnimatePresence>
-      {modalGift && <Modal onClose={()=>{setModalGift(null);setModalInventoryUid("");}}>
+      {leaderSelection && <Modal key="leader-stats" title="Статистика игрока" className="player-stats-modal" onClose={()=>setLeaderSelection(null)}><LeaderStatsSheet row={leaderSelection.row} rank={leaderSelection.rank} token={token} onClose={()=>setLeaderSelection(null)}/></Modal>}
+      {modalGift && <Modal key="gift-detail" onClose={()=>{setModalGift(null);setModalInventoryUid("");}}>
         <div className="gift-modal">
           <motion.div className="gift-modal-art live-gift-art" initial={{opacity:0,scale:reducedMotion?1:.92}} animate={{opacity:1,scale:1}} transition={{type:"spring",stiffness:260,damping:24}}><GiftImage gift={modalGift}/></motion.div>
           <h2>{modalGift.name}</h2>
@@ -799,7 +876,7 @@ export default function App() {
           </>}
         </div>
       </Modal>}
-      {resultGift && <Modal onClose={()=>setResultGift(null)}>
+      {resultGift && <Modal key="gift-result" onClose={()=>setResultGift(null)}>
         <div className="result-modal">
           <div className="result-label"><Sparkles size={16}/> Результат открытия</div>
           <div className="result-art"><GiftImage gift={resultGift}/></div>
@@ -813,7 +890,7 @@ export default function App() {
           </div>
         </div>
       </Modal>}
-      {resultStars!==null && <Modal onClose={()=>setResultStars(null)}>
+      {resultStars!==null && <Modal key="stars-result" onClose={()=>setResultStars(null)}>
         <div className="result-modal star-result-modal">
           <div className="result-label"><Sparkles size={16}/> Результат открытия</div>
           <div className={`star-prize-visual result-star-visual ${starTier(resultStars)}`}><CurrencyIcon/><b>{fmt(resultStars)}</b></div>
@@ -822,7 +899,7 @@ export default function App() {
           <Button onClick={()=>setResultStars(null)}>Отлично</Button>
         </div>
       </Modal>}
-      {batchResults && <Modal onClose={()=>setBatchResults(null)}>
+      {batchResults && <Modal key="batch-result" onClose={()=>setBatchResults(null)}>
         <div className="result-modal batch-result-modal">
           <div className="result-label"><Sparkles size={16}/> Результаты открытия</div>
           <h2>Выпало подарков: {batchResults.length}</h2>
@@ -842,7 +919,7 @@ export default function App() {
         </div>
       </Modal>}
 
-      {freeCaseModalOpen && <Modal onClose={()=>setFreeCaseModalOpen(false)}>
+      {freeCaseModalOpen && <Modal key="free-case-tasks" onClose={()=>setFreeCaseModalOpen(false)}>
         <div className="free-case-task-modal">
           <div className="free-case-task-heading">
             <h2>Подписка на канал</h2>
@@ -859,15 +936,15 @@ export default function App() {
           <Button kind="white" disabled={freeCaseChecking} onClick={verifyFreeCaseTasks}>{freeCaseChecking?"Проверяем…":"Проверить подписку"}</Button>
         </div>
       </Modal>}
-      {topupOpen && <Modal onClose={()=>setTopupOpen(false)}>
+      {topupOpen && <Modal key="topup" title="Пополнить баланс" onClose={closeTopup}>
         <div className="topup-modal">
           <div className="modal-heading"><Wallet/> Пополнить баланс</div>
           <div className="payment-tabs payment-tabs-three">
-            <button className={topupMethod==="gram"?"selected":""} onClick={()=>setTopupMethod("gram")}><CurrencyIcon kind="gram"/> TON</button>
-            <button className={topupMethod==="stars"?"selected":""} onClick={()=>setTopupMethod("stars")}><CurrencyIcon/> Stars</button>
-            <button className={topupMethod==="gift"?"selected":""} onClick={()=>setTopupMethod("gift")}><Gift size={16}/> NFT</button>
+            <button type="button" aria-pressed={topupMethod==="gram"} className={topupMethod==="gram"?"selected":""} onClick={()=>choosePaymentMethod("gram")}><CurrencyIcon kind="gram"/> TON</button>
+            <button type="button" aria-pressed={topupMethod==="stars"} className={topupMethod==="stars"?"selected":""} onClick={()=>choosePaymentMethod("stars")}><CurrencyIcon/> Stars</button>
+            <button type="button" aria-pressed={topupMethod==="gift"} className={topupMethod==="gift"?"selected":""} onClick={()=>choosePaymentMethod("gift")}><Gift size={16}/> NFT</button>
           </div>
-          <AnimatePresence mode="wait" initial={false}><motion.div className="payment-panel" key={topupMethod} initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} exit={{opacity:0,y:-6}} transition={{duration:.2,ease:[.22,1,.36,1]}}>
+          <div className="payment-panel" key={topupMethod} data-payment-method={topupMethod}>
           {topupMethod==="stars" && <>
             <label htmlFor="stars-amount">Сумма пополнения</label>
             <div className="topup-amount-display editable-amount"><input id="stars-amount" inputMode="numeric" type="text" maxLength={7} value={topupAmount} onChange={e=>setTopupAmount(e.target.value.replace(/[^0-9]/g,""))}/><CurrencyIcon/></div>
@@ -893,20 +970,20 @@ export default function App() {
               <div><b>NFT-подарки Telegram</b><strong>Принимаем по текущей рыночной стоимости</strong></div>
               <CheckCircle2 size={22}/>
             </div>
-            <div className="deposit-rejected-card"><div className="deposit-gift-models muted-gifts"><TgsSticker src="/assets/stickers/bouquet.tgs" label="Букет" fallback="💐"/><TgsSticker src="/assets/stickers/bow.tgs" label="Бант" fallback="🎀"/><TgsSticker src="/assets/stickers/teddy-bear.tgs" label="Медвежонок" fallback="🧸"/></div><div><b>Обычные подарки</b><strong>Не принимаются для пополнения</strong></div><XCircle size={22}/></div>
+            <div className="deposit-rejected-card"><div className="deposit-gift-models muted-gifts"><span className="tgs-sticker" role="img" aria-label="Букет">💐</span><span className="tgs-sticker" role="img" aria-label="Бант">🎀</span><span className="tgs-sticker" role="img" aria-label="Медвежонок">🧸</span></div><div><b>Обычные подарки</b><strong>Не принимаются для пополнения</strong></div><XCircle size={22}/></div>
             <div className="deposit-steps">
               <div><b>1</b><span>Отправьте NFT-подарок в чат <strong>@cloudegift</strong></span></div>
               <div><b>2</b><span>Мы проверим модель и рыночную стоимость</span></div>
               <div><b>3</b><span>После проверки начислим звёзды на ваш баланс</span></div>
             </div>
-            <Button onClick={()=>{setTopupOpen(false);openTelegramUrl("https://t.me/cloudegift");}}> <Gift size={17}/> Отправить NFT</Button>
+            <Button onClick={()=>{saveUiSession(page,"gift",true);openTelegramUrl("https://t.me/cloudegift");}}> <Gift size={17}/> Отправить NFT</Button>
             <p className="modal-hint">Кнопка откроет личный чат CloudeGift. Обычные подарки и подарки без возможности проверки не принимаются.</p>
           </div>}
-          </motion.div></AnimatePresence>
+          </div>
           <details className="payment-promo"><summary>У меня есть промокод</summary><form onSubmit={event=>{event.preventDefault();redeemPromo();}}><input aria-label="Промокод" placeholder="Введите код" value={promo} onChange={e=>setPromo(e.target.value)}/><button disabled={actionBusy||!promo.trim()} type="submit">Применить</button></form></details>
         </div>
       </Modal>}
-      {withdrawOpen && <Modal onClose={()=>setWithdrawOpen(false)}>
+      {withdrawOpen && <Modal key="withdraw" onClose={()=>setWithdrawOpen(false)}>
         <div className="withdraw-modal">
           <div className="modal-heading"><ArrowDownToLine/> {withdrawType==="stars"?"Заявка на вывод звёзд":"Заявка на вывод NFT"}</div>
           {withdrawType==="stars" ? <>
@@ -1237,8 +1314,69 @@ function mergeLeaderRows(entries:LeaderEntry[]):LeaderRow[] {
   return [...original,...real].sort((a,b)=>b.total-a.total).slice(0,seasonNames.length);
 }
 
-function LeadersScreen({token,photoUrl}:{token:string;photoUrl:string}) {
-  const [expanded,setExpanded]=React.useState<string|null>(null);
+type PlayerStats = {spent_stars:number;month_spent_stars:number;wager_stars:number;settled_bets:number;winning_bets:number;winrate:number|null};
+function usePlayerStats(token:string,target:number|null,enabled=true){
+  const [stats,setStats]=useState<PlayerStats|null>(null);
+  const [failed,setFailed]=useState(false);
+  useEffect(()=>{
+    setStats(null);setFailed(false);
+    if(!token||!enabled)return;
+    let active=true;let timer=0;
+    const refresh=async()=>{
+      try{
+        const result=await api<PlayerStats>(`/api/player-stats${target===null?"":`?tg_id=${target}`}`);
+        if(![result.spent_stars,result.month_spent_stars,result.wager_stars,result.settled_bets,result.winning_bets].every(x=>Number.isFinite(x)&&x>=0)||!(result.winrate===null||(Number.isFinite(result.winrate)&&result.winrate>=0&&result.winrate<=100)))throw new Error("Invalid stats");
+        if(active){setStats(result);setFailed(false);}
+      }catch{if(active)setFailed(true);}
+      finally{if(active)timer=window.setTimeout(refresh,20000);}
+    };
+    void refresh();return()=>{active=false;window.clearTimeout(timer);};
+  },[token,target,enabled]);
+  return {stats,failed};
+}
+// Examples for the original static leaderboard, not actual player history.
+function demoPlayerStats(row:LeaderRow):PlayerStats{
+  const i=row.seedIndex??0;
+  const variation=((i*73+19)%97)/97;
+  const wager=Math.round(row.total*(.64+.26*variation));
+  const bets=Math.max(1,Math.floor(wager/(55+((i*37+11)%145))));
+  const wins=Math.floor(bets*(.12+.20*(((i*41+31)%89)/89)));
+  return {spent_stars:row.total,month_spent_stars:Math.round(row.total*(.18+.32*variation)),wager_stars:wager,settled_bets:bets,winning_bets:wins,winrate:Math.round(wins/bets*10000)/100};
+}
+function PlayerStatsRows({stats,showSpent=true}:{stats:PlayerStats|null;showSpent?:boolean}){
+  const amount=(value:number|undefined)=>value===undefined?"—":<><span>{fmt(value)}</span><CurrencyIcon/></>;
+  const count=(value:number|undefined)=>value===undefined?"—":fmt(value);
+  return <dl className="player-stat-rows">
+    {showSpent&&<div><dt>Всего потрачено</dt><dd>{amount(stats?.spent_stars)}</dd></div>}
+    <div><dt>Объём ставок</dt><dd>{amount(stats?.wager_stars)}</dd></div>
+    <div><dt>За месяц <span className="player-stats-muted">(лидерборд)</span></dt><dd>{amount(stats?.month_spent_stars)}</dd></div>
+    <div><dt>Всего ставок</dt><dd>{count(stats?.settled_bets)}</dd></div>
+    <div><dt>Выигрышных</dt><dd>{count(stats?.winning_bets)}</dd></div>
+    <div><dt>Винрейт</dt><dd>{stats?.winrate==null?"—":`${stats.winrate.toLocaleString("ru-RU",{minimumFractionDigits:2,maximumFractionDigits:2})}%`}</dd></div>
+  </dl>;
+}
+function LeaderStatsSheet({row,rank,token,onClose}:{row:LeaderRow;rank:number;token:string;onClose:()=>void}){
+  const isDemo=row.seedIndex!==null;
+  const {stats,failed}=usePlayerStats(token,row.tgId,!isDemo);
+  const data=isDemo?demoPlayerStats(row):stats;
+  return <div className="player-stats-sheet">
+    <div className="player-stats-window">
+    <span className="sheet-grabber" aria-hidden="true"/>
+    <div className="player-stats-head">
+      <div className="player-stats-identity"><span className="leader-avatar"><span>{Array.from(row.name)[0]?.toUpperCase()||"?"}</span>{row.photo&&<img src={row.photo} alt="" onError={e=>{e.currentTarget.style.display="none";}}/>}</span><b title={row.name}>{row.name}</b></div>
+      <span className="player-stats-rank">{rank?`Место #${rank}`:"Вне топа"}</span>
+    </div>
+    <div className="player-stats-card">
+      <PlayerStatsRows stats={data}/>
+      {isDemo?<p className="player-stats-source"><span className="leader-demo-tag">Демо</span> Пример данных, не реальная история.</p>:!stats?<p role="status">{failed?"Не удалось загрузить статистику. Повторяем запрос…":"Загрузка…"}</p>:null}
+    </div>
+    {(row.gift||row.nft)&&<div className="player-stats-gift">{row.gift?<img src={row.gift.src} alt=""/>:row.nft&&<GiftImage gift={row.nft}/>}<span><small>{isDemo?"Пример подарка":"Самый дорогой NFT"}</small><b>{row.gift?.name||row.nft?.name}</b></span>{row.nft&&<StarPrice value={row.nft.price_stars}/>}</div>}
+    </div>
+    <motion.button type="button" className="player-stats-done" whileTap={{scale:.97}} onClick={onClose}>Хорошо</motion.button>
+  </div>;
+}
+
+function LeadersScreen({token,photoUrl,onSelect}:{token:string;photoUrl:string;onSelect:(row:LeaderRow,rank:number)=>void}) {
   const [data,setData]=React.useState<LeaderData|null>(null);
   const [failed,setFailed]=React.useState(false);
   React.useEffect(()=>{
@@ -1268,28 +1406,30 @@ function LeadersScreen({token,photoUrl}:{token:string;photoUrl:string}) {
     <section className="leader-bonus"><h2>Дополнительные призы</h2><p>Примеры призов для участников топ-100</p>
       <div className="leader-bonus-grid">{bonusGifts.map(([i,n])=><div className="leader-bonus-item" key={i}><div className="leader-bonus-image">{art(i)}</div><b>{n}</b><span>{topGifts[i].name}</span></div>)}</div>
     </section>
-    <div className="leader-you"><span className="leader-you-rank">{rank||"—"}</span><div className="leader-avatar"><span>В</span>{photoUrl&&<img src={photoUrl} alt="" onError={e=>{e.currentTarget.style.display="none";}}/>}</div><div className="leader-usercopy"><b>Вы</b>{me?<><strong><CurrencyIcon/>{fmt(me.spent_stars)} <small>потрачено</small></strong><small>{best?`${best.name} · ${fmt(best.price_stars)} ⭐`:"Нет NFT"}</small></>:<small>{failed?"Не удалось загрузить статистику":token?"Загрузка…":"Войдите через Telegram"}</small>}</div>{best?<span className="leader-won-gift" title={`${best.name} · ${fmt(best.price_stars)} ⭐`}><GiftImage gift={best}/></span>:<small>—</small>}</div>
-    <div className="leader-list-heading"><b>Таблица лидеров</b><span>{seasonNames.length} участников</span></div>
+    <button type="button" className="leader-you leader-you-click" disabled={!me} onClick={()=>{if(me)onSelect({key:`user-${me.tg_id}`,name:"Вы",photo:photoUrl,total:me.spent_stars,seedIndex:null,gift:null,nft:best||null,tgId:me.tg_id},rank);}}><span className="leader-you-rank">{rank||"—"}</span><div className="leader-avatar"><span>В</span>{photoUrl&&<img src={photoUrl} alt="" onError={e=>{e.currentTarget.style.display="none";}}/>}</div><div className="leader-usercopy"><b>Вы</b>{me?<><strong><CurrencyIcon/>{fmt(me.spent_stars)} <small>потрачено</small></strong><small>{best?`${best.name} · ${fmt(best.price_stars)} ⭐`:"Нет NFT"}</small></>:<small>{failed?"Не удалось загрузить статистику":token?"Загрузка…":"Войдите через Telegram"}</small>}</div>{best?<span className="leader-won-gift" title={`${best.name} · ${fmt(best.price_stars)} ⭐`}><GiftImage gift={best}/></span>:<small>—</small>}</button>
+    <div className="leader-list-heading"><b>Таблица лидеров</b><span>{seasonNames.length} позиций</span></div>
     <div className="leader-list">{rows.map((row,i)=>{
       const {key,name,total,gift,nft}=row;
-      return <div key={key}><button type="button" className="leader-row season-row" aria-expanded={expanded===key} onClick={()=>setExpanded(expanded===key?null:key)}>
+      return <div key={key}><button type="button" className="leader-row season-row" aria-haspopup="dialog" onClick={()=>onSelect(row,i+1)}>
         <span className="leader-rank">{i+1}</span><span className="leader-avatar">{row.seedIndex===null&&<span>{Array.from(name)[0]?.toUpperCase()||"?"}</span>}{row.photo&&<img loading="lazy" src={row.photo} alt="" onError={e=>{e.currentTarget.style.display="none";}}/>}</span>
-        <span className="leader-usercopy"><b>{name}</b><strong><CurrencyIcon/>{fmt(total)}</strong></span>
+        <span className="leader-usercopy"><b><span className="leader-display-name">{name}</span>{row.seedIndex!==null&&<span className="leader-demo-tag">Демо</span>}</b><strong><CurrencyIcon/>{fmt(total)}</strong></span>
         <span className="leader-won-gift">{gift?<img loading="lazy" className="gift-image" src={gift.src} alt={gift.name}/>:nft?<GiftImage gift={nft}/>:<small>—</small>}</span></button>
-        {expanded===key&&<div className="season-detail"><b>{gift?.name||nft?.name||"Нет NFT"}</b>{row.seedIndex!==null?<><span>Выигрыши за сезон · {fmt(total)} ⭐</span><span>Состояние · {fmt(total)} ⭐</span></>:<><span>Потрачено · {fmt(total)} ⭐</span>{nft&&<span>Самый дорогой NFT · {fmt(nft.price_stars)} ⭐</span>}</>}</div>}
+
       </div>;
     })}</div>
   </div>;
 }
 
-function ProfileScreen({ name, photoUrl, balance, inventory, onTopup, onWithdraw, onGift, onShop, isAdmin, onAdmin }: {
-  name: string; photoUrl: string; balance:number; inventory: OwnedGift[];
+function ProfileScreen({ token, userId, name, photoUrl, balance, inventory, onTopup, onWithdraw, onGift, onCases, onLeaders, isAdmin, onAdmin }: {
+  token: string;
+  userId: number|string; name: string; photoUrl: string; balance:number; inventory: OwnedGift[];
   onTopup: () => void; onWithdraw: () => void; onGift: (gift: GiftItem, uid: string) => void;
-  onShop: () => void; isAdmin: boolean; onAdmin: () => void;
+  onCases: () => void; onLeaders: () => void; isAdmin: boolean; onAdmin: () => void;
 }) {
   const { byId } = React.useContext(CatalogContext);
   const [failedPhoto, setFailedPhoto] = React.useState("");
   const [order,setOrder]=useState<"recent"|"value">("recent");
+  const {stats,failed:statsFailed}=usePlayerStats(token,null);
   const initials = name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join("").toUpperCase();
   const pieces = inventory.flatMap(item => {
     const gift = byId.get(item.giftId);
@@ -1300,21 +1440,22 @@ function ProfileScreen({ name, photoUrl, balance, inventory, onTopup, onWithdraw
 
   const total=pieces.reduce((sum,piece)=>sum+piece.gift.price_stars,0);
   const sorted=[...pieces].sort((a,b)=>order==="value"?b.gift.price_stars-a.gift.price_stars:b.acquiredAt-a.acquiredAt);
-  return <div className="collector-profile collector-v6">
-    <section className="collector-cover" aria-labelledby="collector-name">
-      <div className="collector-identity">
-        <div className="collector-avatar">{photoUrl && failedPhoto !== photoUrl
-          ? <img src={photoUrl} alt="" onError={() => setFailedPhoto(photoUrl)}/>
-          : initials || <UserCircle size={28}/>}</div>
-        <div className="collector-name-block"><small>Профиль</small><h1 id="collector-name">{name}</h1></div>
-      </div>
-      <div className="collector-wallet"><small>Баланс</small><div><CurrencyIcon/><AnimatedBalance value={balance}/></div></div>
-      <div className="collector-actions">
-        <button type="button" onClick={onTopup}><Plus size={18}/>Пополнить</button>
-        <button type="button" onClick={onWithdraw}><ArrowUpRight size={18}/>Вывести</button>
+  return <div className="collector-profile collector-v6 collector-v9">
+    <section className="collector-identity" aria-labelledby="collector-name">
+      <div className="collector-avatar">{photoUrl && failedPhoto !== photoUrl
+        ? <img src={photoUrl} alt="" onError={() => setFailedPhoto(photoUrl)}/>
+        : initials || <UserCircle size={36}/>}</div>
+      <div className="collector-name-block"><h1 id="collector-name">{name}</h1>{userId&&<span className="collector-tg-id" aria-label={`Telegram ID: ${userId}`}>#{userId}</span>}</div>
+    </section>
+    <section className="collector-cover" aria-label="Баланс и операции">
+      <div className="collector-balance-row">
+        <div className="collector-wallet"><small>Баланс</small><div aria-label={`${fmt(balance)} звёзд`}><CurrencyIcon/><AnimatedBalance value={balance}/></div></div>
+        <div className="collector-actions"><button type="button" onClick={onTopup}>Пополнить</button><button type="button" onClick={onWithdraw}>Вывести <ArrowUpRight size={13}/></button></div>
       </div>
     </section>
-    <div className="collector-summary"><div><small>Подарки</small><strong>{fmt(inventory.length)}</strong></div><div><small>Стоимость коллекции</small><strong><StarPrice value={total}/></strong></div></div>
+    <div className="collector-summary collector-summary-v8"><div><small>Стоимость инвентаря</small><strong><StarPrice value={total}/></strong><span>{fmt(inventory.length)} NFT</span></div><div><small>Всего потрачено</small><strong>{stats?<StarPrice value={stats.spent_stars}/>:"—"}</strong><span>{statsFailed?"Нет связи":"За всё время"}</span></div></div>
+    <button type="button" className="collector-top-link" onClick={onLeaders}><Trophy size={18} strokeWidth={2}/><span>Топ игроков</span><ChevronRight size={17}/></button>
+    <details className="collector-stats-panel collector-stats-disclosure"><summary className="collector-stats-title"><h2>Игровая статистика</h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div className="collector-stats-body"><PlayerStatsRows stats={stats} showSpent={false}/>{!stats&&<p className="collector-stats-hint">{statsFailed?"Не удалось загрузить. Повторяем запрос…":"Загрузка статистики…"}</p>}</div></details>
     {featured && <button type="button" className="collector-feature" onClick={() => onGift(featured.gift, featured.uid)}>
         <span className="collector-feature-copy"><small>Самый ценный подарок</small><strong>{featured.gift.name}</strong><StarPrice value={featured.gift.price_stars}/></span>
         <span className="collector-feature-art"><GiftImage gift={featured.gift}/></span>
@@ -1329,7 +1470,7 @@ function ProfileScreen({ name, photoUrl, balance, inventory, onTopup, onWithdraw
         </button>)}</div> : <div className="collector-empty">
         <Gift size={28} strokeWidth={1.4}/>
         <strong>{inventory.length ? "Подарки пока недоступны" : "Пока нет подарков"}</strong>
-        {!inventory.length && <button type="button" onClick={onShop}>Открыть магазин <ArrowRight size={15}/></button>}
+        {!inventory.length && <button type="button" onClick={onCases}>Открыть кейсы <ArrowRight size={15}/></button>}
       </div>}
     </section>
     {isAdmin && <button type="button" className="text-action profile-admin" onClick={onAdmin}><Settings size={14}/>Админ-панель</button>}

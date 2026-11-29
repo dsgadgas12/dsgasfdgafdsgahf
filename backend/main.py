@@ -33,7 +33,7 @@ ADMIN_IDS = {x.strip() for x in os.getenv("ADMIN_TG_IDS", "").split(",") if x.st
 GIFTS_FILE = BASE / "catalog" / "gifts.json"
 CASES_FILE = BASE / "catalog" / "cases.json"
 
-APP_BUILD = "20261129-deploy-05"
+APP_BUILD = "20261129-deploy-08"
 
 app = FastAPI(title="CloudeGift API", version="0.1.0")
 app.add_middleware(
@@ -470,6 +470,58 @@ def leaders(user=Depends(current_user)):
                 "photo_url": row["photo_url"], "spent_stars": row["spent_stars"], "best_nft": best_nft(row["tg_id"])})
         me = {"tg_id": user["tg_id"], "spent_stars": own, "best_nft": best_nft(user["tg_id"])}
     return {"entries": entries, "me": me}
+
+
+# Read-only statistics. No migrations, credits, balance adjustments or new tables.
+BET_TYPES = ("slots_spin", "mines_bet", "crash_bet")
+
+
+def recorded_player_stats(con, tg_id: int):
+    month_start = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
+    spend_slots = ",".join("?" for _ in LEADER_SPEND_TYPES)
+    bet_slots = ",".join("?" for _ in BET_TYPES)
+    totals = con.execute(f"""SELECT COALESCE(SUM(-amount),0) AS spent_stars,
+        COALESCE(SUM(CASE WHEN created_at >= ? THEN -amount ELSE 0 END),0) AS month_spent_stars,
+        COALESCE(SUM(CASE WHEN type IN ({bet_slots}) THEN -amount ELSE 0 END),0) AS wager_stars
+        FROM transactions WHERE tg_id=? AND currency='XTR' AND status='completed'
+        AND amount<0 AND type IN ({spend_slots})""",
+        (month_start, *BET_TYPES, tg_id, *LEADER_SPEND_TYPES)).fetchone()
+    # Count only finished bets with a recorded outcome; old/unknown spins are excluded.
+    slots = con.execute("""SELECT COUNT(*) AS n,
+        COALESCE(SUM(CASE WHEN note LIKE 'win=1;%' THEN 1 ELSE 0 END),0) AS wins
+        FROM transactions WHERE tg_id=? AND type='slots_spin' AND amount<0
+        AND currency='XTR' AND status='completed'
+        AND (note LIKE 'win=0;%' OR note LIKE 'win=1;%')""", (tg_id,)).fetchone()
+    mines = con.execute("""SELECT COUNT(*) AS n,
+        COALESCE(SUM(CASE WHEN status='cashed' AND payout>0 THEN 1 ELSE 0 END),0) AS wins
+        FROM mines_games WHERE tg_id=? AND status IN ('lost','cashed')""", (tg_id,)).fetchone()
+    crash = con.execute("""SELECT COUNT(*) AS n,
+        COALESCE(SUM(CASE WHEN status='cashed' AND payout>0 THEN 1 ELSE 0 END),0) AS wins
+        FROM crash_bets WHERE tg_id=? AND status IN ('lost','cashed')""", (tg_id,)).fetchone()
+    finished = sum(row["n"] for row in (slots,mines,crash))
+    wins = sum(row["wins"] for row in (slots,mines,crash))
+    return {**dict(totals), "settled_bets": finished, "winning_bets": wins,
+            "winrate": round(wins*100/finished,2) if finished else None}
+
+
+@app.get("/api/player-stats")
+def player_stats(tg_id: Optional[int] = None, user=Depends(current_user)):
+    target = user["tg_id"] if tg_id is None else tg_id
+    with connect() as con:
+        con.execute("BEGIN")
+        if target != user["tg_id"]:
+            # Public aggregates are available only for accounts in the real leaderboard.
+            # Never return another player's balance, personal transactions or inventory.
+            placeholders = ",".join("?" for _ in LEADER_SPEND_TYPES)
+            visible = con.execute(f"""SELECT 1 FROM (
+                SELECT t.tg_id FROM transactions t JOIN users u ON u.tg_id=t.tg_id
+                WHERE u.is_banned=0 AND t.amount<0 AND t.currency='XTR'
+                AND t.status='completed' AND t.type IN ({placeholders})
+                GROUP BY t.tg_id ORDER BY SUM(-t.amount) DESC, t.tg_id ASC LIMIT 100
+                ) WHERE tg_id=?""", (*LEADER_SPEND_TYPES,target)).fetchone()
+            if not visible:
+                raise HTTPException(404,"Статистика недоступна")
+        return recorded_player_stats(con,target)
 
 
 @app.get("/api/catalog/gifts")
