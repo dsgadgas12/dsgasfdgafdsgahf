@@ -38,7 +38,7 @@ type CrashState = {
 type OwnedGift = { uid: string; giftId: string; acquiredAt: number };
 type Page = "games"|"leaders"|"shop"|"profile"|"cases"|"case-detail"|"free-case"|"upgrade"|"slots"|"crash"|"mines"|"admin";
 type PaymentMethod = "gram"|"stars"|"gift";
-const UI_BUILD = "20261129-deploy-09-1-ui";
+const UI_BUILD = "20261129-deploy-11-ui";
 const NAV_PAGES: Page[] = ["games","leaders","shop","profile","cases"];
 // Store only navigation preferences, never balances, inventory, credentials or payment results.
 function readUiSession():{page:Page;method:PaymentMethod;topup:boolean} {
@@ -802,7 +802,7 @@ export default function App() {
     openTelegramUrl("https://t.me/CloudeCaseNews");
   };
 
-  return <CatalogContext.Provider value={catalog}><MotionConfig reducedMotion="user"><div data-ui-build={UI_BUILD} className={`app-shell ${page==="profile"?"is-profile":""}`}>
+  return <CatalogContext.Provider value={catalog}><MotionConfig reducedMotion="user"><div data-ui-build={UI_BUILD} className={`app-shell ${page==="profile"?"is-profile":page==="games"?"is-games":""}`}>
     <header className="topbar">
       <button className="brand" type="button" aria-label="CloudeGift — на главную" onClick={()=>goRoot("games")}>
         <img className="brand-logo" src="/assets/cloudegift-logo.png" alt="CloudeGift" />
@@ -1048,19 +1048,43 @@ function MenuCaseIcon() {
 function MenuCrashIcon() {
   return <div className="menu-crash-icon" aria-hidden="true"><Cloud size={62} strokeWidth={1.7}/><Plane size={34} strokeWidth={1.9}/></div>;
 }
+// Decorative menu media only. Opening a card always uses the existing route.
+function LiveHomeCard({asset,title,onClick,soon=false}:{asset:string;title:string;onClick?:()=>void;soon?:boolean}){
+  const videoRef=useRef<HTMLVideoElement>(null);
+  const reduced=useReducedMotion();
+  const [playing,setPlaying]=useState(false);
+  const base=`/assets/menu-live/${asset}`;
+  useEffect(()=>{
+    const video=videoRef.current;
+    if(!video||reduced)return;
+    let inView=false, active=true;
+    const sync=()=>{
+      if(!active)return;
+      if(!inView||document.hidden){video.pause();return;}
+      video.muted=true;video.defaultMuted=true;
+      const p=video.play();if(p)p.catch(()=>{});
+    };
+    const observer=typeof IntersectionObserver!=="undefined"?new IntersectionObserver(entries=>{inView=entries[0]?.isIntersecting??false;sync();},{threshold:.1}):null;
+    if(observer)observer.observe(video);else{inView=true;sync();}
+    document.addEventListener("visibilitychange",sync);
+    return()=>{active=false;observer?.disconnect();document.removeEventListener("visibilitychange",sync);video.pause();};
+  },[asset,reduced]);
+  return <button type="button" className={`home-live-card home-live-${asset}`} onClick={onClick} disabled={soon} aria-label={soon?`${title} — скоро`:title}>
+    <img className="home-live-poster" src={`${base}.webp`} alt="" decoding="async"/>
+    {!reduced&&<video ref={videoRef} className={playing?"home-live-media is-playing":"home-live-media"} src={`${base}.mp4`} poster={`${base}.webp`} muted loop playsInline preload="none" aria-hidden="true" disablePictureInPicture onPlaying={()=>setPlaying(true)} onError={()=>setPlaying(false)}/>}
+    {soon&&<span className="home-live-soon">Скоро</span>}
+  </button>;
+}
 function GamesHome({onOpen}:{onOpen:(p:Page)=>void;onToast:(s:string)=>void}) {
-  const games=[
-    {id:"upgrade" as Page,title:"Апгрейд",desc:"Обмен подарка на более дорогой",icon:TrendingUp,theme:"upgrade"},
-    {id:"slots" as Page,title:"Слоты",desc:"Три одинаковых символа дают подарок",icon:Grid3X3,theme:"slots"},
-    {id:"mines" as Page,title:"Мины",desc:"Открой клетку или забери выигрыш",icon:Bomb,theme:"mines"},
-  ];
-  return <div className="page-stack home-games">
-    <div className="page-title home-heading"><h1>Игры</h1></div>
-    <button className="home-feature home-banner" onClick={()=>onOpen("cases")} aria-label="Кейсы — выбейте новый подарок для своей коллекции"><img src="/assets/banners/cases-collection.png" alt="Кейсы. Выбейте новый подарок для своей коллекции" fetchPriority="high"/></button>
-    <button className="daily-case" onClick={()=>onOpen("free-case")}><span className="daily-case-icon"><img src="/assets/banners/free-case.png" alt=""/></span><span><b>Бесплатный кейс</b><small>Раз в 24 часа · подписка на канал</small></span><ChevronRight size={19}/></button>
-    <div className="section-row home-section-heading"><h2>Другие игры</h2></div>
-    <div className="home-game-grid">
-      {games.map(game=><button key={game.id} className={`home-game home-game-${game.theme}`} onClick={()=>onOpen(game.id)}><span className="home-game-icon"><game.icon size={27} strokeWidth={1.5}/></span><ArrowUpRight className="home-game-arrow" size={16}/><h3>{game.title}</h3><p>{game.desc}</p></button>)}
+  return <div className="page-stack home-games home-live-menu" aria-label="Игры">
+    <div className="home-live-grid">
+      <LiveHomeCard asset="cases" title="Кейсы" onClick={()=>onOpen("cases")}/>
+      <LiveHomeCard asset="tasks" title="Задания" onClick={()=>onOpen("free-case")}/>
+      <button className="daily-case home-live-daily" onClick={()=>onOpen("free-case")}><span className="daily-case-icon"><img src="/assets/banners/free-case.png" alt=""/></span><span><b>Бесплатный кейс</b><small>Раз в 24 часа · подписка на канал</small></span><ChevronRight size={19}/></button>
+      <LiveHomeCard asset="mines" title="Мины" onClick={()=>onOpen("mines")}/>
+      <LiveHomeCard asset="upgrade" title="Апгрейд" onClick={()=>onOpen("upgrade")}/>
+      <LiveHomeCard asset="craft" title="Крафт" soon/>
+      <LiveHomeCard asset="slots" title="Слоты" onClick={()=>onOpen("slots")}/>
     </div>
   </div>;
 }
@@ -1415,8 +1439,9 @@ function LeaderStatsSheet({row,rank,token,onClose}:{row:LeaderRow;rank:number;to
       <span className="player-stats-rank">{rank?`Место #${rank}`:"Вне топа"}</span>
     </div>
     <div className="player-stats-card">
+      <div className="player-stats-title"><h3>Статистика</h3>{isDemo&&<span>Условные данные</span>}</div>
       <PlayerStatsRows stats={data}/>
-      {isDemo?<p className="player-stats-source">Статистика.</p>:!stats?<p role="status">{failed?"Не удалось загрузить статистику. Повторяем запрос…":"Загрузка…"}</p>:null}
+      {!isDemo&&!stats?<p role="status">{failed?"Не удалось загрузить статистику. Повторяем запрос…":"Загрузка…"}</p>:null}
     </div>
     {(row.gift||row.nft)&&<div className="player-stats-gift">{row.gift?<img src={row.gift.src} alt=""/>:row.nft&&<GiftImage gift={row.nft}/>}<span><small>{isDemo?"Условный подарок":"Самый дорогой NFT"}</small><b>{row.gift?.name||row.nft?.name}</b></span>{row.nft&&<StarPrice value={row.nft.price_stars}/>}</div>}
     </div>
