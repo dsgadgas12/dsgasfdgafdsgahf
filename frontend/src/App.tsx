@@ -692,7 +692,6 @@ export default function App() {
   ];
 
   return <CatalogContext.Provider value={catalog}><MotionConfig reducedMotion="user"><div className={`app-shell ${page==="profile"?"is-profile":""}`}>
-    {page==="profile"&&<div className="profile-clouds" aria-hidden="true"/>}
     <header className="topbar">
       <button className="brand" type="button" aria-label="CloudeGift — на главную" onClick={()=>goRoot("games")}>
         <img className="brand-logo" src="/assets/cloudegift-logo.png" alt="CloudeGift" />
@@ -718,7 +717,7 @@ export default function App() {
       {page==="case-detail" && activeCase && <CaseDetail c={activeCase} opening={opening} roulettePrizes={roulettePrizes} rouletteFastMode={rouletteFastMode} openCount={caseOpenCount} fastMode={caseFastMode} onFastModeChange={setCaseFastMode} onCountChange={setCaseOpenCount} freeCaseRemainingMs={freeCaseRemainingMs} onOpen={(fast)=>openCase(activeCase,fast)} onRouletteComplete={finishRoulette}/>}
       {page==="shop" && <ShopScreen items={shopItems} search={search} setSearch={setSearch} sort={sort} setSort={setSort} rarity={rarityFilter} setRarity={setRarityFilter} onGift={(g)=>openGiftModal(g)} />}
       {page==="leaders" && <LeadersScreen />}
-      {page==="profile" && <ProfileScreen name={displayName} photoUrl={photoUrl} inventory={inventory} onTopup={showTopup} onWithdraw={startStarsWithdrawal} onGift={(g,uid)=>openGiftModal(g,uid)} onAdmin={()=>go("admin")} isAdmin={adminAllowed}/> }
+      {page==="profile" && <ProfileScreen onShop={()=>goRoot("shop")} name={displayName} photoUrl={photoUrl} inventory={inventory} onTopup={showTopup} onWithdraw={startStarsWithdrawal} onGift={(g,uid)=>openGiftModal(g,uid)} onAdmin={()=>go("admin")} isAdmin={adminAllowed}/> }
       {page==="upgrade" && <UpgradeScreen inventory={inventory} initialUid={upgradeInitialUid} token={token} onBack={goBack} onRemove={removeOwned} onAdd={addOwned} onToast={notify} onBusy={setUpgradeBusy}/>}
       {page==="slots" && <SlotsScreen balance={balance} setBalance={setBalance} token={token} onToast={notify} onPrize={addOwned}/>}
       {page==="mines" && <MinesScreen balance={balance} setBalance={setBalance} token={token} onToast={notify}/>}
@@ -1247,21 +1246,52 @@ function LeadersScreen() {
   </div>;
 }
 
-function ProfileScreen({name,photoUrl,inventory,onTopup,onWithdraw,onGift,onAdmin,isAdmin}:{name:string;photoUrl:string;inventory:OwnedGift[];onTopup:()=>void;onWithdraw:()=>void;onGift:(gift:GiftItem,uid:string)=>void;onAdmin:()=>void;isAdmin:boolean}) {
-  const {byId}=React.useContext(CatalogContext);
-  const [photoFailed,setPhotoFailed]=useState(false);
-  useEffect(()=>setPhotoFailed(false),[photoUrl]);
-  const initials=name.trim().split(/\s+/).slice(0,2).map(part=>part[0]).join("").toUpperCase();
-  return <div className="reference-profile">
-    <section className="reference-identity">
-      <div className="reference-avatar">{photoUrl&&!photoFailed?<img src={photoUrl} alt={name} onError={()=>setPhotoFailed(true)}/>:<span>{initials}</span>}</div>
-      <h1>{name}</h1>
+function ProfileScreen({ name, photoUrl, inventory, onTopup, onWithdraw, onGift, onShop, isAdmin, onAdmin }: {
+  name: string; photoUrl: string; inventory: OwnedGift[];
+  onTopup: () => void; onWithdraw: () => void; onGift: (gift: GiftItem, uid: string) => void;
+  onShop: () => void; isAdmin: boolean; onAdmin: () => void;
+}) {
+  const { byId } = React.useContext(CatalogContext);
+  const [failedPhoto, setFailedPhoto] = React.useState("");
+  const initials = name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join("").toUpperCase();
+  const pieces = inventory.flatMap(item => {
+    const gift = byId.get(item.giftId);
+    return gift ? [{ uid: item.uid, gift }] : [];
+  });
+  const featured = pieces.reduce<typeof pieces[number] | undefined>((best, piece) =>
+    !best || piece.gift.price_stars > best.gift.price_stars ? piece : best, undefined);
+
+  return <div className="collector-profile">
+    <section className="collector-cover" aria-labelledby="collector-name">
+      <div className="collector-identity">
+        <div className="collector-avatar">{photoUrl && failedPhoto !== photoUrl
+          ? <img src={photoUrl} alt="" onError={() => setFailedPhoto(photoUrl)}/>
+          : initials || <UserCircle size={28}/>}</div>
+        <h1 id="collector-name">{name}</h1>
+      </div>
+      {featured && <button type="button" className="collector-feature" onClick={() => onGift(featured.gift, featured.uid)}>
+        <span className="collector-feature-copy"><small>Самый ценный подарок</small><strong>{featured.gift.name}</strong><StarPrice value={featured.gift.price_stars}/></span>
+        <span className="collector-feature-art"><GiftImage gift={featured.gift}/></span>
+      </button>}
+      <div className="collector-actions">
+        <button type="button" onClick={onTopup}><Plus size={17}/>Пополнить</button>
+        <button type="button" onClick={onWithdraw}><ArrowUpRight size={17}/>Вывести</button>
+      </div>
     </section>
-    <div className="reference-actions"><Button onClick={onTopup}>Пополнить</Button><Button kind="ghost" onClick={onWithdraw}>Вывести</Button></div>
-    <section className={`reference-inventory ${inventory.length?"has-gifts":""}`} aria-label="Инвентарь">
-      {inventory.length?<div className="reference-inventory-grid">{inventory.map(item=>{const gift=byId.get(item.giftId);return gift?<motion.button key={item.uid} className="reference-inventory-item" whileTap={{scale:.96}} onClick={()=>onGift(gift,item.uid)} aria-label={`${gift.name}, ${fmt(gift.price_stars)} звёзд`}><GiftImage gift={gift}/><b>{gift.name}</b><StarPrice value={gift.price_stars}/></motion.button>:null;})}</div>:<span className="reference-inventory-empty">Инвентарь пуст</span>}
+    <section aria-labelledby="collector-inventory">
+      <div className="collector-heading"><h2 id="collector-inventory">Инвентарь</h2><span>{inventory.length}</span></div>
+      {pieces.length > 0 ? <div className="collector-grid">{pieces.map(({uid, gift}, index) =>
+        <button type="button" className="collector-piece" key={uid} onClick={() => onGift(gift, uid)}
+          style={{animationDelay: (Math.min(index, 5) * 24) + "ms"}}>
+          <span className="collector-piece-art"><GiftImage gift={gift}/></span>
+          <b>{gift.name}</b><StarPrice value={gift.price_stars}/>
+        </button>)}</div> : <div className="collector-empty">
+        <Gift size={28} strokeWidth={1.4}/>
+        <strong>{inventory.length ? "Подарки пока недоступны" : "Пока нет подарков"}</strong>
+        {!inventory.length && <button type="button" onClick={onShop}>Открыть магазин <ArrowRight size={15}/></button>}
+      </div>}
     </section>
-    {isAdmin&&<button className="text-action profile-admin" onClick={onAdmin}><Settings size={14}/>Админ-панель</button>}
+    {isAdmin && <button type="button" className="text-action profile-admin" onClick={onAdmin}><Settings size={14}/>Админ-панель</button>}
   </div>;
 }
 

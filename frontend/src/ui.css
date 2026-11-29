@@ -461,3 +461,41 @@ button:not(:disabled):active { filter:brightness(1.13); }
 .season-detail { border-inline-start: 2px solid #748aa7; margin: 0 12px 12px 48px; padding: 4px 12px; }
 .season-row:focus-visible, .clear-search:focus-visible, .upgrade-quick button:focus-visible { outline: 2px solid #86bfff; outline-offset: -3px; }
 .upgrade-quick button:disabled, .pick-card-button:disabled { opacity: .55; cursor: default; }
+
+.is-profile .topbar { justify-content: flex-end; }
+.collector-profile { display: grid; gap: 25px; padding: 0 0 16px; color: #f5f5f3; }
+.collector-cover { border: 1px solid #ffffff14; border-radius: 22px; overflow: hidden; background: linear-gradient(130deg,#2e383c,#22272b 62%); }
+.collector-identity { display: flex; align-items: center; gap: 15px; padding: 20px; }
+.collector-avatar { flex: none; width: 58px; height: 58px; display: grid; place-items: center; overflow: hidden; border-radius: 50%; background: #cbdace; color: #26362d; font-size: 21px; font-weight: 650; }
+.collector-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.collector-identity h1 { margin: 0; min-width: 0; font-size: clamp(23px,6vw,34px); letter-spacing: -.035em; overflow-wrap: anywhere; line-height: 1.1; }
+.collector-feature { display: grid; grid-template-columns: minmax(0,1fr) 40%; align-items: center; width: 100%; text-align: left; min-height: 146px; border: 0; border-block: 1px solid #ffffff0e; padding: 8px 18px 8px 22px; background: radial-gradient(ellipse at 86% 82%,#44554f,transparent 58%),#202928; }
+.collector-feature-copy { display: grid; justify-items: start; gap: 7px; }
+.collector-feature-copy small { font-size: 11px; color: #b9c7bf; }
+.collector-feature-copy strong { font-size: clamp(21px,5.7vw,32px); font-weight: 600; line-height: 1.08; letter-spacing: -.035em; overflow-wrap: anywhere; }
+.collector-feature-art { display: grid; place-items: center; }
+.collector-feature-art .gift-image { width: 100%; max-width: 148px; height: 127px; object-fit: contain; filter: drop-shadow(0 9px 8px #0004); }
+.collector-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; padding: 14px; }
+.collector-actions button, .collector-empty button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; border-radius: 12px; border: 1px solid #ffffff1a; background: #303638; color: #ecf1ed; font-size: 14px; font-weight: 600; }
+.collector-actions button:first-child { background: #d9e6da; color: #1c3025; }
+.collector-heading { display: flex; align-items: baseline; gap: 9px; margin: 0 2px 13px; }
+.collector-heading h2 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -.035em; }
+.collector-heading span { font-size: 14px; font-variant-numeric: tabular-nums; color: #acb4b1; }
+.collector-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(132px,100%),1fr)); gap: 10px; }
+.collector-piece { display: grid; min-width: 0; justify-items: start; gap: 5px; padding: 0 12px 14px; text-align: left; border: 1px solid #ffffff0e; border-radius: 15px; background: #232728; }
+.collector-piece-art { display: grid; width: 100%; height: 104px; place-items: center; }
+.collector-piece-art .gift-image { width: 85%; height: 88px; object-fit: contain; }
+.collector-piece b { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
+.collector-profile .star-price { font-size: 12px; color: #e3d5ad; }
+.collector-profile .star-price img { height: 14px; width: 14px; }
+.collector-empty { min-height: 176px; display: grid; justify-items: center; align-content: center; gap: 10px; border-block: 1px solid #ffffff12; color: #afbab4; }
+.collector-empty strong { font-size: 15px; font-weight: 550; color: #e1e5e2; }
+.collector-empty button { border: 0; background: transparent; color: #c4d9ce; }
+.collector-profile button:focus-visible { outline: 2px solid #cbdccc; outline-offset: -3px; }
+@keyframes collection-arrive { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: no-preference) {
+  .collector-piece { animation: collection-arrive 220ms ease-out backwards; }
+  .collector-profile button { transition: transform 140ms ease-out, background-color 140ms ease-out; }
+  .collector-profile button:active { transform: scale(.98); }
+  .collector-feature-art { animation: collection-arrive 300ms ease-out both; }
+}
