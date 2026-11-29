@@ -38,7 +38,7 @@ type CrashState = {
 type OwnedGift = { uid: string; giftId: string; acquiredAt: number };
 type Page = "games"|"leaders"|"shop"|"profile"|"cases"|"case-detail"|"free-case"|"upgrade"|"slots"|"crash"|"mines"|"admin";
 type PaymentMethod = "gram"|"stars"|"gift";
-const UI_BUILD = "20261129-deploy-14-3";
+const UI_BUILD = "20261129-deploy-14-4";
 const NAV_PAGES: Page[] = ["games","leaders","shop","profile","cases"];
 // Store only navigation preferences, never balances, inventory, credentials or payment results.
 function readUiSession():{page:Page;method:PaymentMethod;topup:boolean} {
@@ -1005,7 +1005,7 @@ export default function App() {
           <Button kind="white" disabled={freeCaseChecking} onClick={verifyFreeCaseTasks}>{freeCaseChecking?"Проверяем…":"Проверить подписку"}</Button>
         </div>
       </Modal>}
-      {topupOpen && <Modal key="topup" title="Пополнить баланс" onClose={closeTopup}>
+      {topupOpen && <Modal key="topup" title="Пополнить баланс" className="topup-sheet" onClose={closeTopup}>
         <div className="topup-modal">
           <div className="modal-heading"><Wallet/> Пополнить баланс</div>
           <div className="payment-tabs payment-tabs-three">
@@ -1016,7 +1016,7 @@ export default function App() {
           <div className="payment-panel" key={topupMethod} data-payment-method={topupMethod}>
           {topupMethod==="stars" && <>
             <label htmlFor="stars-amount">Сумма пополнения</label>
-            <div className="topup-amount-display editable-amount"><input id="stars-amount" inputMode="numeric" type="text" maxLength={7} value={topupAmount} onChange={e=>setTopupAmount(e.target.value.replace(/[^0-9]/g,""))}/><CurrencyIcon/></div>
+            <div className="topup-amount-display editable-amount"><input id="stars-amount" inputMode="numeric" type="text" maxLength={7} style={{width:`min(calc(100% - 38px), ${Math.max(1.7,topupAmount.length+.5)}ch)`}} value={topupAmount} onChange={e=>setTopupAmount(e.target.value.replace(/[^0-9]/g,""))}/><CurrencyIcon/></div>
             <div className="quick-amounts">{[100,500,1000,5000].map(x=><button key={x} onClick={()=>setTopupAmount(String(x))}>+{fmt(x)} ⭐</button>)}</div>
             <Button disabled={actionBusy} onClick={topup}>{actionBusy?"Создаём счёт…":"Оплатить звёздами"}</Button>
             <p className="modal-hint">Оплата проходит через официальный счёт Telegram Stars.</p>
@@ -1024,7 +1024,7 @@ export default function App() {
           {topupMethod==="gram" && <div className="gram-deposit-flow">
             <div className={`deposit-status ${gramReady?"is-ready":""}`}><span className="deposit-status-dot"/>{tonDepositStatus(gramInfo,gramFailed,gramReady,adminAllowed)}</div>
             <label htmlFor="ton-amount">Сумма перевода · TON</label>
-            <div className="topup-amount-display editable-amount"><input id="ton-amount" inputMode="decimal" type="text" maxLength={18} value={gramAmount} onChange={e=>setGramAmount(e.target.value)} placeholder="0.00"/><CurrencyIcon kind="gram"/></div>
+            <div className="topup-amount-display editable-amount"><input id="ton-amount" inputMode="decimal" type="text" maxLength={18} style={{width:`min(calc(100% - 38px), ${Math.max(4.5,gramAmount.length+.5)}ch)`}} value={gramAmount} onChange={e=>setGramAmount(e.target.value)} placeholder="0.00"/><CurrencyIcon kind="gram"/></div>
             <div className="quick-amounts">{[1,5,10,100].map(x=><button type="button" className={gramAmount===String(x)?"chosen":""} key={x} onClick={()=>setGramAmount(String(x))}>{x} TON</button>)}</div>
             {gramInfo?.stars_per_gram&&<div className="deposit-estimate"><span>К зачислению</span><strong><CurrencyIcon/>{gramEstimate===null?"—":fmt(gramEstimate)}</strong><small>1 TON = {fmt(gramInfo.stars_per_gram)} Stars · округление вниз</small></div>}
             <div className="deposit-copy-row"><span><small>Кошелёк получателя</small><b>{gramWallet||"—"}</b></span><button aria-label="Копировать адрес кошелька" disabled={!gramReady} onClick={()=>copyText(gramWallet,"Адрес кошелька")}><Copy size={17}/></button></div>

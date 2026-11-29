@@ -1006,3 +1006,84 @@ html.cloude-fullscreen .action-notice { width: min(460px, calc(100% - 24px - var
 .nav-v9-extra .nav-fullscreen-action {display:none;}
 html.cloude-fullscreen-capable:not(.cloude-fullscreen) .nav-v9-extra {grid-template-columns:repeat(4,minmax(0,1fr));}
 html.cloude-fullscreen-capable:not(.cloude-fullscreen) .nav-v9-extra .nav-fullscreen-action {display:flex;font-size:10px;}
+
+/* V14.4: keep header in document flow; center navigation and deposit controls. */
+.app-shell > .topbar, .app-shell.is-profile > .topbar,
+html.cloude-fullscreen .app-shell > .topbar {
+  position: relative; top: auto; z-index: 2;
+  flex-shrink: 0; backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+.nav-v9-dock .bottom-nav.nav-v9-main {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr); align-items: stretch;
+  justify-items: stretch; gap: 2px; padding: 4px;
+}
+.nav-v9-dock .bottom-nav.nav-v9-main > button {
+  width: 100%; max-width: 100%; height: 100%; min-width: 0; min-height: 0;
+  align-self: stretch; justify-self: stretch; margin: 0;
+  padding: 3px 1px; border-radius: 20px; gap: 5px;
+  justify-content: center; align-items: center;
+}
+.nav-v9-dock .bottom-nav.nav-v9-main > .nav-v9-center {
+  transform: none; border: 0; box-shadow: none;
+  border-radius: 20px;
+}
+.nav-v9-dock .bottom-nav.nav-v9-main > .nav-v9-center:active {transform: scale(.94);}
+.nav-v9-dock .bottom-nav.nav-v9-main > button > svg,
+.nav-v9-dock .bottom-nav.nav-v9-main .nav-v9-menu-glyph,
+.nav-v9-dock .bottom-nav.nav-v9-main .nav-v9-menu-glyph > svg {
+  width: 22px; height: 22px; flex: 0 0 22px; margin: 0;
+}
+.nav-v9-dock .bottom-nav.nav-v9-main .nav-label {display:block;text-align:center;line-height:1.15;max-width:100%;}
+.nav-v9-dock .nav-v9-extra > button {width:100%;min-width:0;margin:0;justify-self:stretch;text-align:center;}
+.nav-v9-dock .nav-v9-extra .nav-fullscreen-action {white-space:normal;line-height:1.15;}
+.modal-card.topup-sheet {
+  flex: 0 1 430px; width: min(100%, 430px); min-width: 0;
+  max-width: 100%; margin-inline: auto; align-self: auto;
+}
+.topup-sheet .topup-modal, .topup-sheet .payment-panel,
+.topup-sheet .gram-deposit-flow, .topup-sheet .gift-deposit-flow {
+  width:100%; min-width:0; max-width:100%; align-self:stretch; align-items:stretch;
+}
+.topup-sheet .modal-heading {
+  justify-content:center; text-align:center; padding-inline:20px;
+}
+.topup-sheet .payment-tabs-three {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr));
+  width:100%; min-width:0; gap:4px; margin-inline:auto;
+}
+.topup-sheet .payment-tabs-three > button {
+  width:100%; min-width:0; margin:0; padding:8px 3px;
+  justify-content:center; align-items:center; gap:5px;
+}
+.topup-sheet .payment-tabs-three > button > svg,
+.topup-sheet .payment-tabs-three > button > .currency-icon {flex:none;}
+.topup-sheet .payment-panel label {text-align:center;}
+.topup-sheet .topup-amount-display.editable-amount {
+  display:flex; align-items:center; justify-content:center;
+  width:100%; min-width:0; margin:0 auto; gap:8px;
+}
+.topup-sheet .topup-amount-display.editable-amount input {
+  flex:0 1 auto; min-width:0; max-width:calc(100% - 38px);
+  text-align:center; padding:3px 0; border:0;
+  border-radius:0; background:transparent; font-size:clamp(24px,8.5vw,34px);
+  font-variant-numeric:tabular-nums; letter-spacing:0;
+}
+.topup-sheet .topup-amount-display.editable-amount > .currency-icon {flex:0 0 30px;margin:0;}
+.topup-sheet .quick-amounts {width:100%;grid-template-columns:repeat(4,minmax(0,1fr));}
+.topup-sheet .quick-amounts button {min-width:0;text-align:center;margin:0;white-space:nowrap;}
+.topup-sheet .payment-panel .btn {width:100%;min-width:0;justify-content:center;text-align:center;margin-inline:0;}
+.topup-sheet .deposit-status {justify-content:center;text-align:center;}
+.topup-sheet .modal-hint {text-align:center;}
+.topup-sheet .deposit-copy-row {width:100%;min-width:0;}
+.topup-sheet .deposit-copy-row > span {min-width:0;flex:1;}
+.topup-sheet .deposit-copy-row > button {flex:none;}
+.topup-sheet .payment-promo {width:100%;min-width:0;}
+.topup-sheet .payment-promo summary {text-align:center;}
+@media (max-width:360px) {
+  .nav-v9-dock .bottom-nav.nav-v9-main {gap:1px;padding:3px;}
+  .nav-v9-dock .bottom-nav.nav-v9-main > button {border-radius:17px;font-size:9px;}
+  .topup-sheet .modal-heading {font-size:16px;padding-inline:16px;}
+  .topup-sheet .payment-tabs-three > button {font-size:11px;gap:4px;}
+  .topup-sheet .quick-amounts button {font-size:10px;padding-inline:1px;}
+}
