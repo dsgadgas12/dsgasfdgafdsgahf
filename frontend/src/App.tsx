@@ -238,7 +238,7 @@ function Button({children,onClick,kind="primary",disabled=false}:{children:React
 }
 function Modal({children,onClose,title="CloudeGift",className=""}:{children:React.ReactNode;onClose:()=>void;title?:string;className?:string}) {
   const reduced=useReducedMotion();
-  const isPlayerSheet=className==="player-stats-modal";
+  const isPlayerSheet=className==="player-stats-modal"||className==="rating-modal";
   const cardRef=useRef<HTMLDivElement>(null);
   const closeRef=useRef(onClose);
   closeRef.current=onClose;
@@ -284,6 +284,7 @@ export default function App() {
   const [activeCase,setActiveCase]=useState<CaseItem|null>(null);
   const [modalGift,setModalGift]=useState<GiftItem|null>(null);
   const [leaderSelection,setLeaderSelection]=useState<{row:LeaderRow;rank:number}|null>(null);
+  const [ratingSelection,setRatingSelection]=useState<ProfileRating|null>(null);
   const [modalInventoryUid,setModalInventoryUid]=useState("");
   const [upgradeInitialUid,setUpgradeInitialUid]=useState("");
   const [resultGift,setResultGift]=useState<GiftItem|null>(null);
@@ -540,13 +541,14 @@ export default function App() {
   };
   useEffect(()=>{
     const back=tg?.BackButton;
-    if(topupOpen||withdrawOpen||modalGift||leaderSelection||resultGift||resultStars!==null||batchResults||freeCaseModalOpen||menuOpen||page!=="games"){
+    if(topupOpen||withdrawOpen||modalGift||leaderSelection||ratingSelection||resultGift||resultStars!==null||batchResults||freeCaseModalOpen||menuOpen||page!=="games"){
       back?.show();
       const handleBack=()=>{
         if(topupOpen){closeTopup();return;}
         if(withdrawOpen){setWithdrawOpen(false);return;}
         if(modalGift){setModalGift(null);setModalInventoryUid("");return;}
         if(leaderSelection){setLeaderSelection(null);return;}
+        if(ratingSelection){setRatingSelection(null);return;}
         if(resultGift){setResultGift(null);return;}
         if(resultStars!==null){setResultStars(null);return;}
         if(batchResults){setBatchResults(null);return;}
@@ -558,7 +560,7 @@ export default function App() {
       return()=>{back?.offClick(handleBack);back?.hide();};
     }
     back?.hide();
-  },[page,pageHistory,opening,upgradeBusy,actionBusy,topupOpen,topupMethod,withdrawOpen,modalGift,leaderSelection,resultGift,resultStars,batchResults,freeCaseModalOpen,menuOpen]);
+  },[page,pageHistory,opening,upgradeBusy,actionBusy,topupOpen,topupMethod,withdrawOpen,modalGift,leaderSelection,ratingSelection,resultGift,resultStars,batchResults,freeCaseModalOpen,menuOpen]);
   useEffect(()=>{
     if(!menuOpen)return;
     const escape=(event:KeyboardEvent)=>{if(event.key==="Escape"&&!event.defaultPrevented){event.preventDefault();setMenuOpen(false);menuToggleRef.current?.focus({preventScroll:true});}};
@@ -827,7 +829,7 @@ export default function App() {
       {page==="case-detail" && activeCase && <CaseDetail c={activeCase} opening={opening} roulettePrizes={roulettePrizes} rouletteFastMode={rouletteFastMode} openCount={caseOpenCount} fastMode={caseFastMode} onFastModeChange={setCaseFastMode} onCountChange={setCaseOpenCount} freeCaseRemainingMs={freeCaseRemainingMs} onOpen={(fast)=>openCase(activeCase,fast)} onRouletteComplete={finishRoulette}/>}
       {page==="shop" && <ShopScreen items={shopItems} search={search} setSearch={setSearch} sort={sort} setSort={setSort} rarity={rarityFilter} setRarity={setRarityFilter} onGift={(g)=>openGiftModal(g)} />}
       {page==="leaders" && <LeadersScreen token={token} photoUrl={photoUrl} onSelect={(row,rank)=>{tap();setLeaderSelection({row,rank});}}/>}
-      {page==="profile" && <ProfileScreen token={token} userId={userId} onCases={()=>go("cases")} onLeaders={()=>goRoot("leaders")} name={displayName} photoUrl={photoUrl} balance={balance} inventory={inventory} onTopup={showTopup} onWithdraw={startStarsWithdrawal} onGift={(g,uid)=>openGiftModal(g,uid)} onAdmin={()=>go("admin")} isAdmin={adminAllowed}/> }
+      {page==="profile" && <ProfileScreen token={token} userId={userId} onCases={()=>go("cases")} onLeaders={()=>goRoot("leaders")} name={displayName} photoUrl={photoUrl} balance={balance} inventory={inventory} onTopup={showTopup} onWithdraw={startStarsWithdrawal} onGift={(g,uid)=>openGiftModal(g,uid)} onAdmin={()=>go("admin")} isAdmin={adminAllowed} onRating={rating=>{tap();setRatingSelection(rating);}}/> }
       {page==="upgrade" && <UpgradeScreen inventory={inventory} initialUid={upgradeInitialUid} token={token} onBack={goBack} onRemove={removeOwned} onAdd={addOwned} onToast={notify} onBusy={setGameBusy}/>}
       {page==="slots" && <SlotsScreen balance={balance} setBalance={setBalance} token={token} onToast={notify} onPrize={addOwned} onBusy={setGameBusy}/>}
       {page==="mines" && <MinesScreen balance={balance} setBalance={setBalance} token={token} onToast={notify}/>}
@@ -856,6 +858,7 @@ export default function App() {
     </div>
     <div className="app-overlays">
     <AnimatePresence>
+      {ratingSelection&&<Modal key="profile-rating" title="Рейтинг профиля" className="rating-modal" onClose={()=>setRatingSelection(null)}><RatingSheet rating={ratingSelection} onClose={()=>setRatingSelection(null)}/></Modal>}
       {leaderSelection && <Modal key="leader-stats" title="Статистика игрока" className="player-stats-modal" onClose={()=>setLeaderSelection(null)}><LeaderStatsSheet row={leaderSelection.row} rank={leaderSelection.rank} token={token} onClose={()=>setLeaderSelection(null)}/></Modal>}
       {modalGift && <Modal key="gift-detail" onClose={()=>{setModalGift(null);setModalInventoryUid("");}}>
         <div className="gift-modal">
@@ -1314,7 +1317,52 @@ function mergeLeaderRows(entries:LeaderEntry[]):LeaderRow[] {
   return [...original,...real].sort((a,b)=>b.total-a.total).slice(0,seasonNames.length);
 }
 
-type PlayerStats = {spent_stars:number;month_spent_stars:number;wager_stars:number;settled_bets:number;winning_bets:number;winrate:number|null};
+type ProfileRating = {level:number;points:number;spent_stars:number;adjustment:number;progress:number;required:number;next_level:number|null;max_level:number};
+type PlayerStats = {spent_stars:number;month_spent_stars:number;wager_stars:number;settled_bets:number;winning_bets:number;winrate:number|null;rating?:ProfileRating};
+function isProfileRating(r:ProfileRating|undefined):r is ProfileRating {
+  return !!r&&[r.level,r.points,r.spent_stars,r.adjustment,r.progress,r.required,r.max_level].every(Number.isSafeInteger)&&r.level>=1&&r.max_level===99&&r.level<=r.max_level&&r.required===10000*(1+Math.floor(Math.min(r.level,98)/2))&&r.points>=0&&r.spent_stars>=0&&r.progress>=0&&r.progress<=r.required&&(r.level===r.max_level?r.next_level===null:r.next_level===r.level+1);
+}
+// Telegram-inspired silhouettes; the number is always live text, never an image.
+function RatingBadge({level,className=""}:{level:number;className?:string}) {
+  const early=["", "M12 5H52Q58 5 58 13V31Q58 51 32 60Q6 51 6 31V13Q6 5 12 5Z", "M17 5H47Q59 5 59 17V47Q59 59 47 59H17Q5 59 5 47V17Q5 5 17 5Z", "M12 9Q32 2 52 9Q63 13 57 29Q49 50 32 59Q15 50 7 29Q1 13 12 9Z", "M32 3Q36 3 40 7L57 24Q65 32 57 40L40 57Q32 65 24 57L7 40Q-1 32 7 24L24 7Q28 3 32 3Z", "M14 5H50Q54 5 56 12L62 33Q63 37 58 40L34 60Q32 62 30 60L6 40Q1 37 2 33L8 12Q10 5 14 5Z", "M32 3L58 17V47L32 62L6 47V17Z", "M20 3H44L61 24L54 49L32 62L10 49L3 24Z", "M20 3H44L61 20V44L44 61H20L3 44V20Z", "M32 3A29 29 0 1 1 32 61A29 29 0 1 1 32 3Z"];
+  const shield=level<20?"M13 5H51Q59 5 59 13V45L32 60L5 45V13Q5 5 13 5Z":level<30?"M5 10Q19 17 32 8Q45 17 59 10V51Q59 59 51 59H13Q5 59 5 51Z":level<40?"M5 8Q19 17 32 8Q45 17 59 8V45L32 60L5 45Z":level<50?"M2 12L18 17L32 3L46 17L62 12L53 53Q51 59 44 59H20Q13 59 11 53Z":level<60?"M2 12L18 17L32 3L46 17L62 12L54 47L32 61L10 47Z":level<70?"M32 2L45 13L60 17L57 32L60 47L45 51L32 62L19 51L4 47L7 32L4 17L19 13Z":level<80?"M32 2L41 9L54 8L55 21L63 32L55 43L54 56L41 55L32 62L23 55L10 56L9 43L1 32L9 21L10 8L23 9Z":level<90?"M32 2L41 8L53 8L56 20L63 32L56 44L53 56L41 56L32 62L23 56L11 56L8 44L1 32L8 20L11 8L23 8Z":"M32 2L59 16V43L32 62L5 43V16Z";
+  return <svg className={`rating-badge ${className}`} viewBox="0 0 64 64" aria-hidden="true"><path d={level<10?early[level]:shield} fill="currentColor" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"/><text x="32" y="33" textAnchor="middle" dominantBaseline="central" fill="#16191e" fontSize={level<10?31:25} fontWeight="800" fontFamily="system-ui,sans-serif">{level}</text></svg>;
+}
+function RatingSheet({rating,onClose}:{rating:ProfileRating;onClose:()=>void}) {
+  const reduced=useReducedMotion();
+  const [shown,setShown]=useState(reduced?rating.progress:0);
+  const maximum=rating.next_level===null;
+  const percent=100*rating.progress/rating.required;
+  useEffect(()=>{
+    if(reduced){setShown(rating.progress);return;}
+    let frame=0;let start:number|null=null;
+    const tick=(t:number)=>{if(start===null)start=t;const fraction=Math.max(0,Math.min(1,(t-start-240)/820));setShown(Math.round(rating.progress*(1-Math.pow(1-fraction,3))));if(fraction<1)frame=requestAnimationFrame(tick);};
+    frame=requestAnimationFrame(tick);return()=>cancelAnimationFrame(frame);
+  },[rating.progress,reduced]);
+  return <div className="rating-sheet">
+    <div className="rating-window">
+      <span className="sheet-grabber" aria-hidden="true"/>
+      <motion.div className="rating-hero" initial={{opacity:0,scale:reduced?1:.92}} animate={{opacity:1,scale:1}} transition={reduced?{duration:0}:{type:"spring",stiffness:300,damping:25,delay:.1}}>
+        <RatingBadge level={rating.level}/><h2>Уровень {rating.level}</h2>
+        <span className="rating-subtitle">Рейтинг CloudeGift</span>
+      </motion.div>
+      <div className="rating-progress-area">
+        <div className="rating-progress-labels"><span>Уровень {rating.level}</span><span>{maximum?"Максимум":`Уровень ${rating.next_level}`}</span></div>
+        <div className="rating-track" role="progressbar" aria-label="Прогресс уровня" aria-valuemin={0} aria-valuemax={rating.required} aria-valuenow={rating.progress}>
+          <motion.span className="rating-fill" initial={{width:reduced?`${percent}%`:"0%"}} animate={{width:`${percent}%`}} transition={reduced?{duration:0}:{duration:.82,delay:.24,ease:[.22,1,.36,1]}}/>
+        </div>
+        <div className="rating-progress-value"><span aria-hidden="true"><CurrencyIcon/> {maximum?"Максимальный уровень":<>{fmt(shown)} <small>/ {fmt(rating.required)}</small></>}</span><span className="rating-sr-only">{maximum?"Максимальный уровень":`${fmt(rating.progress)} из ${fmt(rating.required)} очков`}</span></div>
+      </div>
+      <div className="rating-totals"><div><span>Потрачено за всё время</span><strong><StarPrice value={rating.spent_stars}/></strong></div><div><span>Очки рейтинга</span><strong>{fmt(rating.points)}</strong></div>{rating.adjustment!==0&&<div className="rating-adjustment"><span>Корректировка администратора</span><strong>{rating.adjustment>0?"+":"−"}{fmt(Math.abs(rating.adjustment))}</strong></div>}</div>
+      <div className="rating-explainer"><h3>Как считается рейтинг</h3>
+        <div><span className="rating-info-icon"><CurrencyIcon/></span><p><b>Подтверждённые расходы</b><small>За каждую потраченную звезду начисляется 1 очко. Учитываются покупки, кейсы и ставки.</small></p></div>
+        <div><span className="rating-info-icon"><TrendingUp size={19}/></span><p><b>Уровни от 1 до 99</b><small>До 2-го уровня — 10 000 очков. Дальше пороги растут; 99-й уровень — 24 990 000 очков. Прежние расходы учтены.</small></p></div>
+        <div><span className="rating-info-icon"><Shield size={19}/></span><p><b>Отдельно от баланса</b><small>Пополнения, выводы и бесплатные подарки не дают очков. Уровень не влияет на шансы выигрыша.</small></p></div>
+      </div>
+    </div>
+    <motion.button type="button" className="rating-done" whileTap={{scale:reduced?1:.97}} onClick={onClose}>Хорошо</motion.button>
+  </div>;
+}
 function usePlayerStats(token:string,target:number|null,enabled=true){
   const [stats,setStats]=useState<PlayerStats|null>(null);
   const [failed,setFailed]=useState(false);
@@ -1421,16 +1469,17 @@ function LeadersScreen({token,photoUrl,onSelect}:{token:string;photoUrl:string;o
   </div>;
 }
 
-function ProfileScreen({ token, userId, name, photoUrl, balance, inventory, onTopup, onWithdraw, onGift, onCases, onLeaders, isAdmin, onAdmin }: {
+function ProfileScreen({ token, userId, name, photoUrl, balance, inventory, onTopup, onWithdraw, onGift, onCases, onLeaders, isAdmin, onAdmin, onRating }: {
   token: string;
   userId: number|string; name: string; photoUrl: string; balance:number; inventory: OwnedGift[];
   onTopup: () => void; onWithdraw: () => void; onGift: (gift: GiftItem, uid: string) => void;
-  onCases: () => void; onLeaders: () => void; isAdmin: boolean; onAdmin: () => void;
+  onCases: () => void; onLeaders: () => void; isAdmin: boolean; onAdmin: () => void; onRating:(rating:ProfileRating)=>void;
 }) {
   const { byId } = React.useContext(CatalogContext);
   const [failedPhoto, setFailedPhoto] = React.useState("");
   const [order,setOrder]=useState<"recent"|"value">("recent");
   const {stats,failed:statsFailed}=usePlayerStats(token,null);
+  const rating=isProfileRating(stats?.rating)?stats.rating:null;
   const initials = name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join("").toUpperCase();
   const pieces = inventory.flatMap(item => {
     const gift = byId.get(item.giftId);
@@ -1447,6 +1496,9 @@ function ProfileScreen({ token, userId, name, photoUrl, balance, inventory, onTo
         ? <img src={photoUrl} alt="" onError={() => setFailedPhoto(photoUrl)}/>
         : initials || <UserCircle size={36}/>}</div>
       <div className="collector-name-block"><h1 id="collector-name">{name}</h1>{userId&&<span className="collector-tg-id" aria-label={`Telegram ID: ${userId}`}>#{userId}</span>}</div>
+      <motion.button type="button" className="profile-rating-trigger" disabled={!rating} aria-label={rating?`Рейтинг профиля, уровень ${rating.level}`:"Рейтинг профиля недоступен"} whileTap={rating?{scale:.96}:undefined} onClick={()=>rating&&onRating(rating)}>
+        {rating?<><RatingBadge level={rating.level}/><span>Уровень {rating.level}</span></>:<span>{statsFailed||stats?"Рейтинг недоступен":"Загрузка рейтинга…"}</span>}<ChevronRight size={15}/>
+      </motion.button>
     </section>
     <section className="collector-cover" aria-label="Баланс и операции">
       <div className="collector-balance-row">
@@ -1863,6 +1915,7 @@ function AdminScreen({onBack,token,onToast,ownId,onRefresh}:{onBack:()=>void;tok
   const [tgId,setTgId]=useState("");
   const [adminBusy,setAdminBusy]=useState(false);
   const [amount,setAmount]=useState("1000");
+  const [ratingLevel,setRatingLevel]=useState("2");
   const [giftId,setGiftId]=useState(gifts[0]?.id||"");
   const [reason,setReason]=useState("");
   const [action,setAction]=useState("balance");
@@ -1894,12 +1947,17 @@ function AdminScreen({onBack,token,onToast,ownId,onRefresh}:{onBack:()=>void;tok
     if(adminBusy)return;
     if(!/^\d+$/.test(tgId.trim())){onToast("Введите числовой Telegram ID");return;}
     if(action==="balance"&&(!Number.isSafeInteger(Number(amount))||!Number(amount))){onToast("Введите ненулевое целое число звёзд");return;}
+    if(action==="rating"&&(!/^\d+$/.test(ratingLevel)||Number(ratingLevel)<1||Number(ratingLevel)>99)){onToast("Введите уровень от 1 до 99");return;}
     setAdminBusy(true);
     try {
       if(action==="balance")await api(`/api/admin/users/${tgId}/balance`,{amount:Number(amount),reason});
       if(action==="ban")await api(`/api/admin/users/${tgId}/ban`,{banned:true,reason});
       if(action==="unban")await api(`/api/admin/users/${tgId}/ban`,{banned:false,reason});
       if(action==="gift")await api(`/api/admin/users/${tgId}/gift`,{gift_id:giftId});
+      if(action==="rating"||action==="rating-reset"){
+        const result=await api<{rating:ProfileRating}>(`/api/admin/users/${tgId}/rating`,{level:action==="rating"?Number(ratingLevel):null,reason});
+        setFound(old=>old.map(u=>String(u.tg_id)===tgId.trim()?{...u,rating:result.rating}:u));
+      }
       onToast("Действие выполнено");setReason("");
       await onRefresh().catch(()=>onToast("Действие выполнено. Обновите профиль для загрузки баланса."));
     } catch(e:any){onToast("Ошибка: "+e.message);} finally {setAdminBusy(false);}
@@ -1910,7 +1968,7 @@ function AdminScreen({onBack,token,onToast,ownId,onRefresh}:{onBack:()=>void;tok
     <div className="admin-form">
       <label>Поиск пользователя по Telegram ID или username</label>
       <div className="admin-search-row"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="ID или username"/><button className="admin-search-btn" onClick={searchUsers}><Search size={17}/></button></div>
-      {found.map(u=><button key={u.tg_id} className="admin-user-result" onClick={()=>setTgId(String(u.tg_id))}><span><b>{u.first_name||u.username||u.tg_id}</b><small>@{u.username||"без username"} · ID {u.tg_id}</small></span><strong>{fmt(u.balance)} ⭐</strong></button>)}
+      {found.map(u=><button key={u.tg_id} className="admin-user-result" onClick={()=>setTgId(String(u.tg_id))}><span><b>{u.first_name||u.username||u.tg_id}</b><small>@{u.username||"без username"} · ID {u.tg_id}{isProfileRating(u.rating)?` · Уровень ${u.rating.level}`:""}</small></span><strong>{fmt(u.balance)} ⭐</strong></button>)}
       <Button kind="ghost" onClick={loadStats}>Обновить статистику</Button>
       {stats&&<div className="admin-stats"><span>Пользователи <b>{stats.users}</b></span><span>Предметы <b>{stats.inventory_items}</b></span><span>Начислено <b>{fmt(stats.credited_stars)} ⭐</b></span><span>Списано <b>{fmt(stats.spent_stars)} ⭐</b></span></div>}
     </div>
@@ -1929,8 +1987,10 @@ function AdminScreen({onBack,token,onToast,ownId,onRefresh}:{onBack:()=>void;tok
     <div className="admin-form">
       <button className="admin-self" onClick={()=>setTgId(String(ownId))}>Подставить мой ID: {ownId}</button>
       <label>Telegram ID пользователя</label><input aria-label="Telegram ID пользователя" inputMode="numeric" value={tgId} onChange={e=>setTgId(e.target.value)} placeholder="Например 123456789"/>
-      <label>Действие</label><select value={action} onChange={e=>setAction(e.target.value)}><option value="balance">Начислить / списать ⭐</option><option value="gift">Выдать NFT</option><option value="ban">Заблокировать</option><option value="unban">Разблокировать</option></select>
+      <label>Действие</label><select value={action} onChange={e=>setAction(e.target.value)}><option value="balance">Начислить / списать ⭐</option><option value="gift">Выдать NFT</option><option value="rating">Установить уровень рейтинга</option><option value="rating-reset">Вернуть автоматический рейтинг</option><option value="ban">Заблокировать</option><option value="unban">Разблокировать</option></select>
       {action==="balance"&&<><label>Сумма (положительная — выдать, отрицательная — списать)</label><input type="number" value={amount} onChange={e=>setAmount(e.target.value)}/></>}
+      {action==="rating"&&<><label htmlFor="admin-rating-level">Уровень (1–99)</label><input id="admin-rating-level" type="number" min="1" max="99" step="1" value={ratingLevel} onChange={e=>setRatingLevel(e.target.value)}/><small className="rating-admin-note">Назначает начало выбранного уровня. Реальные расходы и баланс не меняются.</small></>}
+      {action==="rating-reset"&&<small className="rating-admin-note">Удаляет ручную корректировку из расчёта. Уровень снова определяется фактическими расходами.</small>}
       {action==="gift"&&<><label>Подарок</label><select value={giftId} onChange={e=>setGiftId(e.target.value)}>{gifts.map(g=><option key={g.id} value={g.id}>{g.name} · {g.price_stars} ⭐</option>)}</select></>}
       <label>Причина / комментарий</label><input value={reason} onChange={e=>setReason(e.target.value)} placeholder="Служебная заметка"/>
       <Button onClick={doAction} disabled={adminBusy}>{adminBusy?"Выполняем…":"Выполнить действие"}</Button>

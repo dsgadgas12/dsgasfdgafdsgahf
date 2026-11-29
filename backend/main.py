@@ -33,7 +33,7 @@ ADMIN_IDS = {x.strip() for x in os.getenv("ADMIN_TG_IDS", "").split(",") if x.st
 GIFTS_FILE = BASE / "catalog" / "gifts.json"
 CASES_FILE = BASE / "catalog" / "cases.json"
 
-APP_BUILD = "20261129-deploy-08"
+APP_BUILD = "20261129-deploy-10-1"
 
 app = FastAPI(title="CloudeGift API", version="0.1.0")
 app.add_middleware(
@@ -366,6 +366,11 @@ class AdminBanBody(BaseModel):
 class AdminGiftBody(BaseModel):
     gift_id: str
 
+class AdminRatingBody(BaseModel):
+    # null restores the automatic rating based solely on recorded spending.
+    level: Optional[int] = Field(..., ge=1, le=99, strict=True)
+    reason: str = Field(default="", max_length=300)
+
 class PromoBody(BaseModel):
     code: str
 
@@ -472,6 +477,54 @@ def leaders(user=Depends(current_user)):
     return {"entries": entries, "me": me}
 
 
+# Rating points and spending are separate. The latest audited adjustment is kept
+# in the existing action_logs table; no migration or balance mutation is needed.
+RATING_BASE_STEP = 10000
+RATING_MAX_LEVEL = 99
+RATING_ACTION = "profile_rating_adjustment"
+# Cost to advance from L to L+1: 10k, 20k, 20k, 30k, 30k, ... 500k.
+RATING_THRESHOLDS = (0,) + tuple(
+    RATING_BASE_STEP * sum(1 + step // 2 for step in range(1, level))
+    for level in range(2, RATING_MAX_LEVEL + 1)
+)
+
+
+def rating_threshold(level: int) -> int:
+    return RATING_THRESHOLDS[level - 1]
+
+
+
+def recorded_spend(con, tg_id: int) -> int:
+    placeholders = ",".join("?" for _ in LEADER_SPEND_TYPES)
+    return int(con.execute(f"""SELECT COALESCE(SUM(-amount),0) FROM transactions
+        WHERE tg_id=? AND currency='XTR' AND status='completed' AND amount<0
+        AND type IN ({placeholders})""", (tg_id, *LEADER_SPEND_TYPES)).fetchone()[0])
+
+
+def profile_rating(con, tg_id: int, spent_stars: Optional[int] = None) -> dict:
+    spent = recorded_spend(con, tg_id) if spent_stars is None else int(spent_stars)
+    entry = con.execute("""SELECT details FROM action_logs WHERE target_id=? AND action=?
+        ORDER BY id DESC LIMIT 1""", (tg_id, RATING_ACTION)).fetchone()
+    offset = 0
+    if entry:
+        details = json.loads(entry["details"])
+        assigned_level = details.get("level")
+        if assigned_level is not None:
+            # Reinterpret V10 grants at the new level threshold, anchored to
+            # spending at the time of the grant. No historical rows are rewritten.
+            offset = rating_threshold(int(assigned_level)) - int(details["spent_stars"])
+    points = max(0, spent + offset)
+    level = max(i + 1 for i, threshold in enumerate(RATING_THRESHOLDS) if threshold <= points)
+    maximum = level == RATING_MAX_LEVEL
+    required = (rating_threshold(level) - rating_threshold(level - 1) if maximum
+                else rating_threshold(level + 1) - rating_threshold(level))
+    progress = required if maximum else points - rating_threshold(level)
+    return {"level": level, "points": points, "spent_stars": spent,
+            "adjustment": offset, "progress": progress,
+            "required": required, "next_level": None if maximum else level + 1,
+            "max_level": RATING_MAX_LEVEL}
+
+
 # Read-only statistics. No migrations, credits, balance adjustments or new tables.
 BET_TYPES = ("slots_spin", "mines_bet", "crash_bet")
 
@@ -521,7 +574,10 @@ def player_stats(tg_id: Optional[int] = None, user=Depends(current_user)):
                 ) WHERE tg_id=?""", (*LEADER_SPEND_TYPES,target)).fetchone()
             if not visible:
                 raise HTTPException(404,"Статистика недоступна")
-        return recorded_player_stats(con,target)
+        stats = recorded_player_stats(con,target)
+        if target == user["tg_id"]:
+            stats["rating"] = profile_rating(con, target, stats["spent_stars"])
+        return stats
 
 
 @app.get("/api/catalog/gifts")
@@ -1281,7 +1337,24 @@ def admin_search(q: str="", admin=Depends(admin_user)):
             rows=con.execute("SELECT tg_id,username,first_name,balance,is_banned,created_at FROM users WHERE tg_id=?",(int(q),)).fetchall()
         else:
             rows=con.execute("SELECT tg_id,username,first_name,balance,is_banned,created_at FROM users WHERE username LIKE ? LIMIT 30",(f"%{q}%",)).fetchall()
-    return [dict(x) for x in rows]
+        result = [{**dict(row), "rating": profile_rating(con, row["tg_id"])} for row in rows]
+    return result
+
+@app.post("/api/admin/users/{tg_id}/rating")
+def admin_rating(tg_id: int, body: AdminRatingBody, admin=Depends(admin_user)):
+    with connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        if not con.execute("SELECT 1 FROM users WHERE tg_id=?", (tg_id,)).fetchone():
+            raise HTTPException(404,"Пользователь не найден")
+        previous = profile_rating(con, tg_id)
+        spent = previous["spent_stars"]
+        offset = 0 if body.level is None else rating_threshold(body.level) - spent
+        log_action(con, admin["tg_id"], tg_id, RATING_ACTION, json.dumps({
+            "level": body.level, "offset": offset, "previous_level": previous["level"],
+            "previous_offset": previous["adjustment"], "spent_stars": spent,
+            "reason": body.reason}, ensure_ascii=False))
+        result = profile_rating(con, tg_id, spent)
+    return {"ok": True, "rating": result}
 
 @app.post("/api/admin/users/{tg_id}/balance")
 def admin_balance(tg_id:int,body:AdminBalanceBody,admin=Depends(admin_user)):
