@@ -3,7 +3,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl
 from datetime import datetime, timezone, timedelta
 from contextlib import contextmanager
-from typing import Optional
+from typing import Optional, Annotated
 
 import jwt
 import httpx
@@ -36,7 +36,7 @@ ADMIN_IDS = {x.strip() for x in os.getenv("ADMIN_TG_IDS", "").split(",") if x.st
 GIFTS_FILE = BASE / "catalog" / "gifts.json"
 CASES_FILE = BASE / "catalog" / "cases.json"
 
-APP_BUILD = "20261130-deploy-19"
+APP_BUILD = "20261130-deploy-20"
 
 app = FastAPI(title="CloudeGift API", version="0.1.0")
 app.add_middleware(
@@ -376,6 +376,11 @@ class CaseOpenBody(BaseModel):
 
 class CaseOpenBatchBody(CaseOpenBody):
     count: int = Field(default=1, ge=1, le=5)
+
+class InventoryBatchSaleBody(BaseModel):
+    inventory_ids: list[Annotated[int, Field(gt=0, le=9007199254740991, strict=True)]] = Field(min_length=1, max_length=5)
+    expected_total: int = Field(gt=0, le=9007199254740991, strict=True)
+
 
 class CaseSimulationBody(BaseModel):
     case_id: str = Field(min_length=1, max_length=80)
@@ -961,6 +966,36 @@ def upgrade(body: UpgradeBody, user=Depends(current_user)):
                 (tg_id,"upgrade_bet",-stake,"XTR","completed",body.request_id,json.dumps({"request":request_data,"result":result}),now()))
         log_action(con,tg_id,tg_id,"upgrade",f"{'stars:'+str(stake) if star_mode else source['gift_id']}->{target['id']};chance={chance_bp};roll={roll};success={success}")
     return result
+
+@app.post("/api/inventory/sell-batch")
+def sell_inventory_batch(body: InventoryBatchSaleBody, user=Depends(current_user)):
+    """Sell exactly the selected gifts, all or none, at the confirmed price."""
+    ids = body.inventory_ids
+    if len(set(ids)) != len(ids):
+        raise HTTPException(422, "Повторяющиеся подарки в списке")
+    tg_id = user["tg_id"]
+    with connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        placeholders = ",".join("?" for _ in ids)
+        items = con.execute(f"""SELECT i.id, i.gift_id, g.price_stars FROM inventory i
+            JOIN gifts g ON g.id=i.gift_id
+            WHERE i.tg_id=? AND i.status='owned' AND i.id IN ({placeholders})
+            AND g.id NOT LIKE 'stars-%' AND COALESCE(g.image_status,'')!='star'""",
+            (tg_id, *ids)).fetchall()
+        if len(items) != len(ids):
+            raise HTTPException(409, "Один из подарков уже продан или недоступен. Обновите инвентарь.")
+        total = sum(int(item["price_stars"]) for item in items)
+        if total <= 0 or any(item["price_stars"] <= 0 for item in items) or total != body.expected_total:
+            raise HTTPException(409, "Стоимость подарков изменилась. Проверьте актуальные цены.")
+        con.execute(f"UPDATE inventory SET status='sold' WHERE tg_id=? AND status='owned' AND id IN ({placeholders})", (tg_id, *ids))
+        con.execute("UPDATE users SET balance=balance+? WHERE tg_id=?", (total, tg_id))
+        for item in items:
+            con.execute("INSERT INTO transactions(tg_id,type,amount,currency,status,reference,note,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                (tg_id, "inventory_sale", item["price_stars"], "XTR", "completed", str(item["id"]), item["gift_id"], now()))
+            log_action(con, tg_id, tg_id, "inventory_sale", f"{item['gift_id']}:{item['price_stars']}")
+        balance = con.execute("SELECT balance FROM users WHERE tg_id=?", (tg_id,)).fetchone()[0]
+    return {"ok": True, "balance": balance, "sold_for": total, "inventory_ids": ids}
+
 
 @app.post("/api/inventory/{inventory_id}/sell")
 def sell_inventory(inventory_id: int, user=Depends(current_user)):

@@ -1137,3 +1137,8 @@ html.cloude-fullscreen .app-shell > .topbar {
 .leaderboard-data-note{color:#a1a8b2;font-size:11px;line-height:1.45;margin:0;padding:0 3px;}
 .leader-demo-points{padding:10px 0;color:#a1a8b2;font-size:12px;}
 .leader-demo-points>b{color:#fff;font-size:18px;font-variant-numeric:tabular-nums;}
+
+/* V20: result actions stack at narrow mobile widths. */
+.batch-result-actions{display:grid;grid-template-columns:1fr;gap:8px;width:100%;margin-top:8px;}
+.batch-result-actions .btn{width:100%;min-height:44px;white-space:normal;}
+.leader-example-tag{margin-left:6px;color:#aab1be;font-size:10px;font-weight:500;flex-shrink:0;}

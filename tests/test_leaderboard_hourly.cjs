@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const vm = require('node:vm');
-const bundle = fs.readFileSync(path.join(__dirname, '../webapp/assets/index-cloude19.js'), 'utf8');
+const bundle = fs.readFileSync(path.join(__dirname, '../webapp/assets/index-cloude20.js'), 'utf8');
 const dataStart=bundle.indexOf('const seasonNames = ');
 const dataEnd=bundle.indexOf('const topGifts = ', dataStart);
 const rulesStart=bundle.indexOf('const LEADER_HOUR_MS = ');
