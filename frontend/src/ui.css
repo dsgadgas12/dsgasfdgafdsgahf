@@ -1131,9 +1131,6 @@ html.cloude-fullscreen .app-shell > .topbar {
 @media(max-width:350px){.upgrade-picker-grid.upgrade-picker-horizontal {grid-auto-columns:calc((100% - 8px)/2);}}
 
 /* V19: separate live spending from illustrative hourly rankings. */
-.leaderboard-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:4px;border-radius:13px;background:#1a1d23;}
-.leaderboard-tabs>button{min-height:38px;border:0;border-radius:10px;background:transparent;color:#a6acb7;font-size:12px;font-weight:650;transition:background .18s ease,color .18s ease;}
-.leaderboard-tabs>button.active{background:#323844;color:#fff;}
 .leaderboard-data-note{color:#a1a8b2;font-size:11px;line-height:1.45;margin:0;padding:0 3px;}
 .leader-demo-points{padding:10px 0;color:#a1a8b2;font-size:12px;}
 .leader-demo-points>b{color:#fff;font-size:18px;font-variant-numeric:tabular-nums;}
@@ -1141,4 +1138,10 @@ html.cloude-fullscreen .app-shell > .topbar {
 /* V20: result actions stack at narrow mobile widths. */
 .batch-result-actions{display:grid;grid-template-columns:1fr;gap:8px;width:100%;margin-top:8px;}
 .batch-result-actions .btn{width:100%;min-height:44px;white-space:normal;}
-.leader-example-tag{margin-left:6px;color:#aab1be;font-size:10px;font-weight:500;flex-shrink:0;}
+
+/* V20.1: compact original-style leaderboard heading. */
+.leader-heading-compact{gap:7px;flex-wrap:wrap;margin-bottom:-2px;}
+.leader-heading-compact>b{white-space:nowrap;}
+.leader-heading-compact>span{margin-right:auto;white-space:nowrap;}
+.leader-mode-toggle{border:0;background:transparent;color:#87baff;font-size:11px;font-weight:650;padding:7px 2px;min-height:32px;cursor:pointer;white-space:nowrap;}
+.leader-mode-toggle:focus-visible{outline:2px solid #78b9ff;border-radius:4px;}

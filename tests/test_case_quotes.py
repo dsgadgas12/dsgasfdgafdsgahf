@@ -88,7 +88,7 @@ class CaseQuoteTests(TestCase):
         outcomes=(case_odds.Outcome('loss',90,1),case_odds.Outcome('win',10,20))
         normal=case_odds.effective_weights('test',case_odds.LuckTier.normal,10,outcomes)
         super_=case_odds.effective_weights('test',case_odds.LuckTier.super,10,outcomes)
-        self.assertEqual(normal[1].weight,Fraction(14,100))
+        self.assertEqual(normal[1].weight,Fraction(17,100))
         self.assertEqual(super_,normal)
         self.assertNotEqual(normal[1].weight,Fraction(1,10))
 
@@ -102,7 +102,7 @@ class CaseQuoteTests(TestCase):
             old=tuple(case_odds.WeightedOutcome(o.outcome_id,Fraction(35,100)*Fraction(o.base_weight,good) if o.payout>case['price_stars'] else Fraction(65,100)*Fraction(o.base_weight,bad),o.payout) for o in outcomes)
             con.execute('UPDATE case_quotes SET tier=?,weights_json=?,weights_signature=? WHERE quote_id=?',('super',json.dumps(case_odds.serialize_weights(old)),case_odds.signature(old),q['quote_id']))
             con.execute("UPDATE users SET luck_tier='super' WHERE tg_id=101")
-        q2=self.quote();self.assertEqual(q2['win_chance_pct'],'14.00');self.assertEqual(q2['tier'],'normal')
+        q2=self.quote();self.assertEqual(q2['win_chance_pct'],'17.00');self.assertEqual(q2['tier'],'normal')
         r=self.client.post('/api/cases/oblachny/open',json={'quote_id':q['quote_id']},headers=self.user)
         self.assertEqual(r.status_code,200,r.text);result=r.json()
         self.assertEqual(result['tier'],'super');self.assertEqual(result['weights_signature'],case_odds.signature(old))
@@ -114,6 +114,25 @@ class CaseQuoteTests(TestCase):
         with main.connect() as con:
             log=con.execute('SELECT * FROM case_draws WHERE quote_id=?',(q['quote_id'],)).fetchone()
             self.assertEqual(log['p'],'35.00')
+
+    def test_v201_quote_preserved_after_probability_increase(self):
+        case_odds.invalidate_weights()
+        try:
+            with patch.object(case_odds, 'CASE_WIN_PROBABILITY', Fraction(14, 100)):
+                old = self.quote()
+                self.assertEqual(old['win_chance_pct'], '14.00')
+        finally:
+            case_odds.invalidate_weights()
+        new = self.quote()
+        self.assertEqual(new['win_chance_pct'], '17.00')
+        self.assertNotEqual(new['quote_id'], old['quote_id'])
+        before = self.balance()
+        response = self.client.post('/api/cases/oblachny/open', json={'quote_id':old['quote_id']}, headers=self.user)
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result['weights_signature'], old['weights_signature'])
+        self.assertEqual(result['chance_pct'], next(i['chance_pct'] for i in old['items'] if i['outcome_id']==result['outcome']))
+        self.assertEqual(self.balance(), before-old['price']+result['star_reward'])
 
     def test_batch_and_concurrent_replay(self):
         q=self.quote(count=3);before=self.balance()

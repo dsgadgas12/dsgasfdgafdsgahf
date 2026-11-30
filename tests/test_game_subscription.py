@@ -30,7 +30,7 @@ class SubscriptionTests(TestCase):
 
     def test_block_all_new_games_without_debit_then_reuse_quote(self):
         q=self.client.get('/api/cases/oblachny/quote?count=1',headers=self.headers).json()
-        self.assertEqual(q['win_chance_pct'],'14.00')
+        self.assertEqual(q['win_chance_pct'],'17.00')
         before=self.snapshot()
         paths=[('/api/cases/oblachny/open',{'quote_id':q['quote_id']}),('/api/cases/oblachny/open-batch',{'quote_id':q['quote_id'],'count':1}),('/api/free-case/open',{}),('/api/slots/spin',{'bet':25,'expected_win_bp':game_odds.SLOTS_WIN_BP}),('/api/upgrades',{'inventory_id':1,'target_gift_id':'gift','expected_chance_bp':5000}),('/api/mines/start',{'bet':25,'grid_size':5,'mine_count':3}),('/api/crash/bet',{'amount':25})]
         with patch.object(main,'telegram_api',return_value={'status':'left'}):

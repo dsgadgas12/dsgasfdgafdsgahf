@@ -1,7 +1,7 @@
 """Public, account-independent game rules. No per-user overrides."""
 from fractions import Fraction
 
-CASE_WIN_PROBABILITY = Fraction(14, 100)
+CASE_WIN_PROBABILITY = Fraction(17, 100)
 UPGRADE_BOOST_NUMERATOR = 110
 UPGRADE_BOOST_DENOMINATOR = 100
 UPGRADE_CAP_BP = 7500

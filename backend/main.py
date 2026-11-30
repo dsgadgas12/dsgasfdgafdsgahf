@@ -36,7 +36,7 @@ ADMIN_IDS = {x.strip() for x in os.getenv("ADMIN_TG_IDS", "").split(",") if x.st
 GIFTS_FILE = BASE / "catalog" / "gifts.json"
 CASES_FILE = BASE / "catalog" / "cases.json"
 
-APP_BUILD = "20261130-deploy-20"
+APP_BUILD = "20261130-deploy-20.2"
 
 app = FastAPI(title="CloudeGift API", version="0.1.0")
 app.add_middleware(
