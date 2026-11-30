@@ -1,10 +1,12 @@
 import os, asyncio, logging
+from html import escape
+from fastapi import HTTPException
 from dotenv import load_dotenv
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart, Command
 from aiogram.filters.command import CommandObject
-from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo, PreCheckoutQuery
+from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo, PreCheckoutQuery, CallbackQuery
 from aiogram.enums import ParseMode
 from aiogram.client.default import DefaultBotProperties
 
@@ -21,7 +23,8 @@ import sys
 PROJECT_ROOT=os.path.abspath(os.path.join(os.path.dirname(__file__),".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0,PROJECT_ROOT)
-from backend.main import add_stars_from_payment, init_db, APP_BUILD
+from backend.main import add_stars_from_payment, init_db, APP_BUILD, get_cases, case_quote, open_case, CaseOpenBody
+from backend.case_odds import TIER_LABELS, LuckTier
 from bot.launch import main_app_url, main_app_available
 
 bot=Bot(TOKEN,default=DefaultBotProperties(parse_mode=ParseMode.HTML))
@@ -83,6 +86,68 @@ async def successful_payment(message:Message):
     except Exception:
         logging.exception("Не удалось обработать Telegram Stars payment")
         await message.answer("Платёж получен Telegram, но возникла ошибка зачисления. Напиши в поддержку.")
+
+@dp.message(Command("cases"))
+async def paid_cases_menu(message: Message):
+    if message.chat.type != "private":
+        await message.answer("Откройте список кейсов в личном чате с ботом.")
+        return
+    cases = await asyncio.to_thread(get_cases)
+    buttons = [[InlineKeyboardButton(text=f"{c['name']} · {c['price_stars']} ⭐", callback_data=f"caseq:{c['id']}")] for c in cases if c['price_stars'] > 0]
+    await message.answer("Выберите кейс. До открытия будут показаны все ваши действующие шансы.", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+
+
+@dp.callback_query(F.data.startswith("caseq:"))
+async def paid_case_quote(callback: CallbackQuery):
+    if not isinstance(callback.message, Message) or callback.message.chat.type != "private" or callback.message.chat.id != callback.from_user.id:
+        await callback.answer("Откройте кейс в своём личном чате.", show_alert=True)
+        return
+    case_id = callback.data.split(":", 1)[1]
+    try:
+        quote = await asyncio.to_thread(case_quote, case_id, 1, {"tg_id": callback.from_user.id})
+    except HTTPException as exc:
+        await callback.answer(str(exc.detail), show_alert=True)
+        return
+    except Exception:
+        logging.exception("Case quote failed")
+        await callback.answer("Не удалось получить шансы. Попробуйте позже.", show_alert=True)
+        return
+    lines = [f"<b>{escape(quote['case_name'])}</b> · {quote['price']} ⭐", escape(quote['tier_label']),
+             f"Шанс приза выше ставки: <b>{quote['win_chance_pct']}%</b>", f"RTP по каталогу: {quote['rtp_pct']}%", "", "<b>Все призы:</b>"]
+    for item in quote['items']:
+        lines.append(f"{escape(item['outcome_id'])} · {item['payout']} ⭐ — {escape(item['chance_pct'])}%")
+    lines.extend(["", "Вероятности зафиксированы в одноразовой квоте на срок до 2 минут. RTP не гарантирует возврат."])
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"Открыть за {quote['price']} ⭐", callback_data=f"caseo:{case_id}:{quote['quote_id']}")],
+        [InlineKeyboardButton(text="Обновить шансы", callback_data=f"caseq:{case_id}")]])
+    await callback.answer()
+    await callback.message.answer("\n".join(lines), reply_markup=keyboard)
+
+
+@dp.callback_query(F.data.startswith("caseo:"))
+async def paid_case_open(callback: CallbackQuery):
+    if not isinstance(callback.message, Message) or callback.message.chat.type != "private" or callback.message.chat.id != callback.from_user.id:
+        await callback.answer("Эта квота принадлежит другому аккаунту.", show_alert=True)
+        return
+    try:
+        _, case_id, quote_id = callback.data.split(":", 2)
+        result = await asyncio.to_thread(open_case, case_id, CaseOpenBody(quote_id=quote_id), {"tg_id": callback.from_user.id})
+    except HTTPException as exc:
+        await callback.answer(str(exc.detail), show_alert=True)
+        return
+    except Exception:
+        logging.exception("Case open failed")
+        await callback.answer("Не удалось получить результат. Проверьте баланс и инвентарь.", show_alert=True)
+        return
+    await callback.answer("Результат получен")
+    try:
+        await callback.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        logging.warning("Could not remove consumed quote buttons")
+    await callback.message.answer(f"<b>{escape(result['gift']['name'])}</b> · {result['payout']} ⭐\n"
+        f"Шанс этого приза: {escape(result['chance_pct'])}%\n"
+        f"Режим: {escape(TIER_LABELS[LuckTier(result['tier'])])}\nБаланс: {result['new_balance']} ⭐")
+
 
 @dp.message(Command("admin"))
 async def admin(message:Message):

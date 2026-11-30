@@ -10,13 +10,15 @@ import {
   CheckCircle2, XCircle, CalendarDays, ArrowDownToLine, CircleDollarSign, Mail, Bot, ArrowUpRight, ArrowDownUp
 } from "lucide-react";
 import { api, setAuthToken, accountSnapshot } from "./api";
+import { PartnerLuck } from "./components/PartnerLuck";
 
 
 type GiftItem = {
   id: string; name: string; price_stars: number;
   image: string | null; rarity: string; image_status: string;
 };
-type CasePrize = { gift_id: string; weight_bp: number };
+type CasePrize = { gift_id: string; weight_bp: number; chance_pct?:string; tier?:string };
+type CaseQuote = {quote_id:string;case_id:string;tier:string;tier_label:string;count:number;price:number;total_cost:number;expires_at:number;win_chance_pct:string;rtp_pct:string;items:{outcome_id:string;chance_pct:string;payout:number}[]};
 type CaseItem = {
   id: string; name: string; price_stars: number; category: "stars"|"nft";
   theme: string; description: string; banner?: string; items: CasePrize[];
@@ -38,7 +40,7 @@ type CrashState = {
 type OwnedGift = { uid: string; giftId: string; acquiredAt: number };
 type Page = "games"|"leaders"|"shop"|"profile"|"cases"|"case-detail"|"free-case"|"upgrade"|"slots"|"crash"|"mines"|"admin";
 type PaymentMethod = "gram"|"stars"|"gift";
-const UI_BUILD = "20261130-deploy-15";
+const UI_BUILD = "20261130-deploy-16";
 const NAV_PAGES: Page[] = ["games","leaders","shop","profile","cases"];
 // Store only navigation preferences, never balances, inventory, credentials or payment results.
 function readUiSession():{page:Page;method:PaymentMethod;topup:boolean} {
@@ -360,6 +362,7 @@ export default function App() {
   const [modalInventoryUid,setModalInventoryUid]=useState("");
   const [upgradeInitialUid,setUpgradeInitialUid]=useState("");
   const [resultGift,setResultGift]=useState<GiftItem|null>(null);
+  const [resultChance,setResultChance]=useState<string|undefined>(undefined);
   const [lastWonInventoryUid,setLastWonInventoryUid]=useState("");
   const [resultStars,setResultStars]=useState<number|null>(null);
   const [roulettePrizes,setRoulettePrizes]=useState<CasePrize[]|null>(null);
@@ -672,12 +675,13 @@ export default function App() {
     finally{setFreeCaseChecking(false);endAction();}
   };
 
-  async function openCase(c:CaseItem,fast=false) {
+  async function openCase(c:CaseItem,fast=false,quote?:CaseQuote) {
     if(!token){notify("Открой приложение через Telegram, чтобы играть");return;}
     if(opening||!beginAction())return;
     try {
     const count=c.id==="free-case"?1:Math.max(1,Math.min(5,caseOpenCount));
-    const totalCost=c.price_stars*count;
+    if(c.id!=="free-case"&&(!quote||quote.case_id!==c.id||quote.count!==count||quote.expires_at*1000<=Date.now())){notify("Обновите шансы перед открытием");return;}
+    const totalCost=c.id==="free-case"?0:quote!.total_cost;
     if(c.id==="free-case"){
       try{
         const info:any=await refreshFreeCaseInfo();
@@ -699,6 +703,7 @@ export default function App() {
     setRouletteFastMode(c.id==="free-case"?false:fast);
     setBatchResults(null);
     setResultGift(null);
+    setResultChance(undefined);
     setResultStars(null);
     setLastWonInventoryUid("");
     try {
@@ -717,9 +722,9 @@ export default function App() {
           prizes=[{gift_id:`stars-${res.star_reward||2}`,weight_bp:0}];
         }
       } else {
-        const res:any=await api(`/api/cases/${c.id}/open-batch`,{count});
+        const res:any=await api(`/api/cases/${c.id}/open-batch`,{count,quote_id:quote!.quote_id});
         setBalance(res.balance);
-        prizes=(res.results||[]).map((result:any)=>({gift_id:result.gift_id,weight_bp:0}));
+        prizes=(res.results||[]).map((result:any)=>({gift_id:result.gift_id,weight_bp:0,chance_pct:result.chance_pct,tier:result.tier}));
         let lastUid="";
         (res.results||[]).forEach((result:any)=>{
           if(!String(result.gift_id).startsWith("stars-")&&!result.inventory_id)throw new Error("Сервер не вернул ID выигранного NFT");
@@ -744,6 +749,7 @@ export default function App() {
     setRouletteFastMode(false);
     if(prizes.length===1){
       const prize=prizes[0];
+      setResultChance(prize.chance_pct);
       if(isStarPrize(prize))setResultStars(starPrizeAmount(prize));
       else {const gift=byId.get(prize.gift_id);if(gift)setResultGift(gift);}
     }else setBatchResults(prizes);
@@ -897,7 +903,7 @@ export default function App() {
       {page==="games" && <GamesHome onOpen={go} onToast={notify}/>}
       {page==="cases" && <CasesScreen onChoose={(c)=>{setActiveCase(c);setCaseOpenCount(1);setCaseFastMode(false);go("case-detail");}}/>}
       {page==="free-case" && <FreeCasesScreen onChoose={(c)=>{setActiveCase(c);setCaseOpenCount(1);setCaseFastMode(false);go("case-detail");}}/>}
-      {page==="case-detail" && activeCase && <CaseDetail c={activeCase} opening={opening} roulettePrizes={roulettePrizes} rouletteFastMode={rouletteFastMode} openCount={caseOpenCount} fastMode={caseFastMode} onFastModeChange={setCaseFastMode} onCountChange={setCaseOpenCount} freeCaseRemainingMs={freeCaseRemainingMs} onOpen={(fast)=>openCase(activeCase,fast)} onRouletteComplete={finishRoulette}/>}
+      {page==="case-detail" && activeCase && <CaseDetail token={token} c={activeCase} opening={opening} roulettePrizes={roulettePrizes} rouletteFastMode={rouletteFastMode} openCount={caseOpenCount} fastMode={caseFastMode} onFastModeChange={setCaseFastMode} onCountChange={setCaseOpenCount} freeCaseRemainingMs={freeCaseRemainingMs} onOpen={(fast,quote)=>openCase(activeCase,fast,quote)} onRouletteComplete={finishRoulette}/>}
       {page==="shop" && <ShopScreen items={shopItems} search={search} setSearch={setSearch} sort={sort} setSort={setSort} rarity={rarityFilter} setRarity={setRarityFilter} onGift={(g)=>openGiftModal(g)} />}
       {page==="leaders" && <LeadersScreen token={token} photoUrl={photoUrl} onSelect={(row,rank)=>{tap();setLeaderSelection({row,rank});}}/>}
       {page==="profile" && <ProfileScreen token={token} userId={userId} onCases={()=>go("cases")} onLeaders={()=>goRoot("leaders")} name={displayName} photoUrl={photoUrl} balance={balance} inventory={inventory} onTopup={showTopup} onWithdraw={startStarsWithdrawal} onGift={(g,uid)=>openGiftModal(g,uid)} onAdmin={()=>go("admin")} isAdmin={adminAllowed} onRating={rating=>{tap();setRatingSelection(rating);}}/> }
@@ -955,7 +961,7 @@ export default function App() {
         <div className="result-modal">
           <div className="result-label"><Sparkles size={16}/> Результат открытия</div>
           <div className="result-art"><GiftImage gift={resultGift}/></div>
-          <h2>{resultGift.name}</h2>
+          <h2>{resultGift.name}</h2>{resultChance!==undefined&&<p className="modal-hint">Шанс этого приза: {resultChance}%</p>}
           <div className={`rarity ${rarityClass(resultGift.rarity)}`}>{resultGift.rarity}</div>
           <StarPrice value={resultGift.price_stars}/>
           <div className="result-actions">
@@ -969,7 +975,7 @@ export default function App() {
         <div className="result-modal star-result-modal">
           <div className="result-label"><Sparkles size={16}/> Результат открытия</div>
           <div className={`star-prize-visual result-star-visual ${starTier(resultStars)}`}><CurrencyIcon/><b>{fmt(resultStars)}</b></div>
-          <h2>Тебе выпало {fmt(resultStars)} звёзд</h2>
+          <h2>Тебе выпало {fmt(resultStars)} звёзд</h2>{resultChance!==undefined&&<p className="modal-hint">Шанс этого приза: {resultChance}%</p>}
           <p className="modal-hint">Звёзды уже зачислены на баланс</p>
           <Button onClick={()=>setResultStars(null)}>Отлично</Button>
         </div>
@@ -985,7 +991,7 @@ export default function App() {
               return <div className="batch-result-item" key={`${prize.gift_id}-${index}`}>
                 <div className="batch-result-art">{isStarPrize(prize)?<PrizeVisual prize={prize}/>:gift?<GiftImage gift={gift}/>:<Package/>}</div>
                 <b>{prizeName(prize,byId)}</b>
-                <StarPrice value={value}/>
+                <StarPrice value={value}/>{prize.chance_pct!==undefined&&<small>Шанс {prize.chance_pct}%</small>}
               </div>;
             })}
           </div>
@@ -1133,12 +1139,12 @@ function LiveFeed({items}:{items:any[]}) {
         ? <motion.div className="live-prize live-prize-stars" key={item.id}
             initial={{opacity:0,x:12,scale:.9}} animate={{opacity:1,x:0,scale:1}}
             transition={{duration:.22,ease:"easeOut"}}>
-            <CurrencyIcon/><b>{fmt(item.star_reward)}</b>
+            <CurrencyIcon/><b>{fmt(item.star_reward)}</b>{item.type==="case_open"&&item.luck_tier!=="normal"&&<small className="live-partner-tag">{item.luck_tier?"Партнёр":"Архив"}</small>}
           </motion.div>
         : <motion.div className="live-prize live-prize-gift" key={item.id}
             initial={{opacity:0,x:12,scale:.88}} animate={{opacity:1,x:0,scale:1}}
             transition={{duration:.22,ease:"easeOut"}}>
-            <img src={`/${String(item.gift_image)}`} alt="" loading="lazy"/>
+            <img src={`/${String(item.gift_image)}`} alt="" loading="lazy"/>{item.type==="case_open"&&item.luck_tier!=="normal"&&<small className="live-partner-tag">{item.luck_tier?"Партнёр":"Архив"}</small>}
           </motion.div>
       )}
     </div>
@@ -1187,6 +1193,7 @@ function LiveHomeCard({asset,title,onClick,soon=false}:{asset:string;title:strin
 }
 function GamesHome({onOpen}:{onOpen:(p:Page)=>void;onToast:(s:string)=>void}) {
   return <div className="page-stack home-games home-live-menu" aria-label="Игры">
+    <aside className="partner-mode-notice" aria-label="Информация о партнёрском режиме"><strong>Шансы для партнёров больше</strong><small>Платные кейсы показывают действующие вероятности до оплаты.</small></aside>
     <div className="home-live-grid">
       <LiveHomeCard asset="cases" title="Кейсы" onClick={()=>onOpen("cases")}/>
       <LiveHomeCard asset="tasks" title="Бесплатно" onClick={()=>onOpen("free-case")}/>
@@ -1427,11 +1434,27 @@ function CaseCard({c,onClick}:{c:CaseItem;onClick:()=>void}) {
     <span className="live-case-name">{c.name}</span>
   </button>;
 }
-function CaseDetail({c,opening,roulettePrizes,rouletteFastMode,openCount,fastMode,onFastModeChange,onCountChange,freeCaseRemainingMs,onOpen,onRouletteComplete}:{c:CaseItem;opening:boolean;roulettePrizes:CasePrize[]|null;rouletteFastMode:boolean;openCount:number;fastMode:boolean;onFastModeChange:(value:boolean)=>void;onCountChange:(count:number)=>void;freeCaseRemainingMs:number;onOpen:(fast:boolean)=>void;onRouletteComplete:()=>void}) {
+function CaseDetail({token,c,opening,roulettePrizes,rouletteFastMode,openCount,fastMode,onFastModeChange,onCountChange,freeCaseRemainingMs,onOpen,onRouletteComplete}:{token:string;c:CaseItem;opening:boolean;roulettePrizes:CasePrize[]|null;rouletteFastMode:boolean;openCount:number;fastMode:boolean;onFastModeChange:(value:boolean)=>void;onCountChange:(count:number)=>void;freeCaseRemainingMs:number;onOpen:(fast:boolean,quote?:CaseQuote)=>void;onRouletteComplete:()=>void}) {
   const {byId}=React.useContext(CatalogContext);
   const prizes=c.items.map(item=>({item,gift:byId.get(item.gift_id)})).sort((a,b)=>Number(isStarPrize(a.item))-Number(isStarPrize(b.item)));
   const count=c.id==="free-case"?1:Math.max(1,Math.min(5,openCount));
-  const totalCost=c.price_stars*count;
+  const [quote,setQuote]=useState<CaseQuote|null>(null);
+  const [quoteError,setQuoteError]=useState("");
+  const [revision,setRevision]=useState(0);
+  const [clock,setClock]=useState(Date.now());
+  const [quoteBusy,setQuoteBusy]=useState(false);
+  useEffect(()=>{const timer=window.setInterval(()=>setClock(Date.now()),500);return()=>window.clearInterval(timer);},[]);
+  useEffect(()=>{
+    if(opening)return;
+    let active=true;setQuote(null);setQuoteError("");
+    if(c.id==="free-case"||!token){setQuoteBusy(false);return;}
+    setQuoteBusy(true);
+    api<CaseQuote>(`/api/cases/${encodeURIComponent(c.id)}/quote?count=${count}`).then(q=>{if(active)setQuote(q);}).catch(e=>{if(active)setQuoteError(e.message);}).finally(()=>{if(active)setQuoteBusy(false);});
+    return()=>{active=false;};
+  },[c.id,count,token,opening,revision]);
+  const currentQuote=quote?.case_id===c.id&&quote.count===count?quote:null;
+  const quoteReady=!!currentQuote&&currentQuote.expires_at*1000>clock&&!quoteBusy;
+  const totalCost=currentQuote?.total_cost??c.price_stars*count;
   const multiHeight=count>1?Math.max(235,count*62+72):undefined;
   const countOptions=c.id==="free-case"?[1]:[1,2,3,4,5];
   return <div className="page-stack case-detail-page">
@@ -1446,9 +1469,14 @@ function CaseDetail({c,opening,roulettePrizes,rouletteFastMode,openCount,fastMod
           : <CaseMultiPreview c={c} count={count}/>}
 
     </div>
+    {c.id!=="free-case"&&<section className="case-quote" aria-label="Реальные шансы кейса">
+      {currentQuote?<><div className="case-quote-summary"><strong>Шанс приза выше ставки: {currentQuote.win_chance_pct}%</strong><small>{currentQuote.tier_label} · RTP {currentQuote.rtp_pct}% · {fmt(currentQuote.price)} ⭐ за кейс</small><small>Вероятности зафиксированы до {new Date(currentQuote.expires_at*1000).toLocaleTimeString("ru-RU")}. Для каждого открытия в пакете действуют эти же шансы.</small></div><div className="case-quote-outcomes">{currentQuote.items.map(i=><div key={i.outcome_id}><span>{i.outcome_id.startsWith("stars-")?`${i.payout} Stars`:byId.get(i.outcome_id)?.name||i.outcome_id}</span><span>{fmt(i.payout)} ⭐</span><strong>{i.chance_pct}%</strong></div>)}</div><small>RTP рассчитан по каталожной стоимости; это не гарантия возврата.</small></>:<small role="status">{quoteError||(!token?"Откройте через Telegram":"Загружаем действующие шансы…")}</small>}
+      {!quoteReady&&!opening&&!quoteBusy&&token&&<button type="button" className="quote-refresh" onClick={()=>setRevision(v=>v+1)}>Обновить шансы</button>}
+    </section>}
     <div className="case-open-footer">
+      {c.id!=="free-case"&&currentQuote&&<div className="quote-purchase-summary"><span>{currentQuote.tier_label}</span><b>Шанс приза выше ставки: {currentQuote.win_chance_pct}%</b></div>}
       {c.id==="free-case" && freeCaseRemainingMs>0 && <div className="free-case-cooldown"><Clock3 size={14}/><b>{formatCompactCountdown(freeCaseRemainingMs)}</b></div>}
-      <Button kind="primary" disabled={opening||(c.id==="free-case"&&freeCaseRemainingMs>0)} onClick={()=>onOpen(c.id==="free-case"?false:fastMode)}>
+      <Button kind="primary" disabled={opening||(c.id==="free-case"?freeCaseRemainingMs>0:!quoteReady)} onClick={()=>{if(c.id==="free-case")onOpen(false);else if(currentQuote&&quoteReady&&currentQuote.expires_at*1000>Date.now())onOpen(fastMode,currentQuote);}}>
         {opening?"Открываем...":c.price_stars===0?"Открыть бесплатно":<>Открыть за <CurrencyIcon/> {fmt(totalCost)}</>}
       </Button>
       <div className="case-open-controls">
@@ -1460,7 +1488,6 @@ function CaseDetail({c,opening,roulettePrizes,rouletteFastMode,openCount,fastMod
     </div>
     <div className="section-row"><h2>Что может выпасть</h2><span className="muted">{prizes.length} призов</span></div>
     {!opening&&<div className="reel-preview-note"><span className="live-dot"/> {count>1?`Одновременно откроется ${count} кейса`:"Внутри кейса — оригинальные Telegram Gifts"}</div>}
-    {c.id!=="free-case"&&<div className="case-pity-note"><Shield size={15}/><span>Дорогой NFT гарантирован на каждом 20-м открытии этого кейса. В обычных открытиях: NFT, 100 ⭐ (5%) или 300 ⭐ (1,5%).</span></div>}
     <div className="prize-carousel">
       {prizes.map(({item,gift})=>{
         const value=isStarPrize(item)?starPrizeAmount(item):(gift?.price_stars||0);
@@ -2169,6 +2196,7 @@ function AdminScreen({onBack,token,onToast,ownId,onRefresh}:{onBack:()=>void;tok
   return <div className="page-stack">
     <div className="page-title"><h1>Админ-панель</h1><p>Управление пользователями и балансами</p></div>
     <div className="admin-warning"><Shield size={19}/> Доступ к действиям проверяется на сервере по Telegram ID администратора.</div>
+    <PartnerLuck onToast={onToast}/>
     <div className="admin-form">
       <label>Поиск пользователя по Telegram ID или username</label>
       <div className="admin-search-row"><input value={query} onChange={e=>{setQuery(e.target.value);setFound([]);setTgId("");}} onKeyDown={e=>{if(e.key==="Enter")void searchUsers();}} placeholder="ID или @username"/><button className="admin-search-btn" onClick={searchUsers}><Search size={17}/></button></div>
