@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 from backend.gram_deposits import GramDeposits, deposit_env
 from backend import case_quotes as cq
-from backend.game_odds import upgrade_chance_bp, SLOTS_WIN_BP, MIN_MINES, public_rules
+from backend.game_odds import upgrade_chance_bp, SLOTS_WIN_BP, MIN_MINES, UPGRADE_MIN_STARS, UPGRADE_MAX_STARS, public_rules
 from backend.case_odds import LuckTier, TIER_LABELS, effective_weights, deserialize_weights, signature, disclosure, draw, compile_draw, simulate, invalidate_weights
 
 BASE = Path(__file__).resolve().parent
@@ -36,7 +36,7 @@ ADMIN_IDS = {x.strip() for x in os.getenv("ADMIN_TG_IDS", "").split(",") if x.st
 GIFTS_FILE = BASE / "catalog" / "gifts.json"
 CASES_FILE = BASE / "catalog" / "cases.json"
 
-APP_BUILD = "20261130-deploy-18"
+APP_BUILD = "20261130-deploy-19"
 
 app = FastAPI(title="CloudeGift API", version="0.1.0")
 app.add_middleware(
@@ -400,9 +400,11 @@ class PromoBody(BaseModel):
     code: str
 
 class UpgradeBody(BaseModel):
-    inventory_id: int
+    inventory_id: Optional[int] = Field(default=None, gt=0, strict=True)
+    stars: Optional[int] = Field(default=None, ge=UPGRADE_MIN_STARS, le=UPGRADE_MAX_STARS, strict=True)
+    request_id: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     target_gift_id: str
-    expected_chance_bp: int = Field(ge=0, le=7500)
+    expected_chance_bp: int = Field(ge=0, le=7500, strict=True)
 
 class WithdrawalBody(BaseModel):
     asset_type: str
@@ -468,7 +470,7 @@ def me(user=Depends(current_user)):
 
 # Gross recorded Star spending: purchases and stakes, not cash withdrawals,
 # deposits, reward credits, administrative adjustments or failed transactions.
-LEADER_SPEND_TYPES = ("case_open", "shop_buy", "slots_spin", "mines_bet", "crash_bet")
+LEADER_SPEND_TYPES = ("case_open", "shop_buy", "slots_spin", "mines_bet", "crash_bet", "upgrade_bet")
 
 
 @app.get("/api/leaders")
@@ -552,7 +554,7 @@ def profile_rating(con, tg_id: int, spent_stars: Optional[int] = None) -> dict:
 
 
 # Read-only statistics. No migrations, credits, balance adjustments or new tables.
-BET_TYPES = ("slots_spin", "mines_bet", "crash_bet")
+BET_TYPES = ("slots_spin", "mines_bet", "crash_bet", "upgrade_bet")
 
 
 def recorded_player_stats(con, tg_id: int):
@@ -577,8 +579,9 @@ def recorded_player_stats(con, tg_id: int):
     crash = con.execute("""SELECT COUNT(*) AS n,
         COALESCE(SUM(CASE WHEN status='cashed' AND payout>0 THEN 1 ELSE 0 END),0) AS wins
         FROM crash_bets WHERE tg_id=? AND status IN ('lost','cashed')""", (tg_id,)).fetchone()
-    finished = sum(row["n"] for row in (slots,mines,crash))
-    wins = sum(row["wins"] for row in (slots,mines,crash))
+    upgrades = [json.loads(row["note"])["result"] for row in con.execute("SELECT note FROM transactions WHERE tg_id=? AND type='upgrade_bet' AND amount<0 AND currency='XTR' AND status='completed'",(tg_id,))]
+    finished = sum(row["n"] for row in (slots,mines,crash)) + len(upgrades)
+    wins = sum(row["wins"] for row in (slots,mines,crash)) + sum(bool(row["success"]) for row in upgrades)
     return {**dict(totals), "settled_bets": finished, "winning_bets": wins,
             "winrate": round(wins*100/finished,2) if finished else None}
 
@@ -910,28 +913,54 @@ def game_odds():
 @app.post("/api/upgrades")
 def upgrade(body: UpgradeBody, user=Depends(current_user)):
     require_game_subscription(user["tg_id"])
+    star_mode = body.stars is not None
+    if star_mode == (body.inventory_id is not None):
+        raise HTTPException(422,"Выберите ровно один источник ставки: подарок или звёзды")
+    if star_mode and not body.request_id:
+        raise HTTPException(422,"Для ставки звёздами необходим ID запроса")
+    tg_id = user["tg_id"]
     with connect() as con:
         con.execute("BEGIN IMMEDIATE")
-        source=con.execute("""SELECT i.*,g.price_stars FROM inventory i JOIN gifts g ON g.id=i.gift_id
-          WHERE i.id=? AND i.tg_id=? AND i.status='owned'""",(body.inventory_id,user["tg_id"])).fetchone()
-        target=con.execute("SELECT * FROM gifts WHERE id=?",(body.target_gift_id,)).fetchone()
-        if not source or not target: raise HTTPException(404,"Предмет не найден")
-        stake, price = source["price_stars"], target["price_stars"]
+        account = cq.account(con, tg_id)
+        # A retry with the same identifier must not debit Stars twice.
+        if star_mode:
+            request_data = {"stars":body.stars,"target_gift_id":body.target_gift_id,"expected_chance_bp":body.expected_chance_bp}
+            prior = con.execute("SELECT note FROM transactions WHERE tg_id=? AND type='upgrade_bet' AND reference=? AND status='completed'",(tg_id,body.request_id)).fetchone()
+            if prior:
+                saved=json.loads(prior["note"])
+                if saved["request"] != request_data:
+                    raise HTTPException(409,"ID запроса уже использован для другой ставки")
+                return {**saved["result"],"balance":account["balance"],"replayed":True}
+        source = None if star_mode else con.execute("""SELECT i.*,g.price_stars FROM inventory i JOIN gifts g ON g.id=i.gift_id
+          WHERE i.id=? AND i.tg_id=? AND i.status='owned' AND i.gift_id NOT LIKE 'stars-%'""",(body.inventory_id,tg_id)).fetchone()
+        target=con.execute("SELECT * FROM gifts WHERE id=? AND COALESCE(image_status,'')!='star' AND id NOT LIKE 'stars-%'",(body.target_gift_id,)).fetchone()
+        if (not star_mode and not source) or not target:
+            raise HTTPException(404,"Предмет не найден")
+        stake = body.stars if star_mode else source["price_stars"]
+        price = target["price_stars"]
         if stake <= 0 or price <= 0 or stake * 4 > price * 3:
             raise HTTPException(400,"Выберите цель с шансом до 75% включительно")
-        chance_bp = upgrade_chance_bp(stake, price)
+        chance_bp=upgrade_chance_bp(stake,price)
         if body.expected_chance_bp != chance_bp:
             raise HTTPException(409,"Шанс изменился. Обновите приложение перед апгрейдом.")
+        if star_mode:
+            debit=con.execute("UPDATE users SET balance=balance-? WHERE tg_id=? AND balance>=?",(stake,tg_id,stake))
+            if debit.rowcount != 1:
+                raise HTTPException(400,"Недостаточно звёзд")
         roll=secrets.randbelow(10000); success=roll<chance_bp
         new_inventory_id=None
+        if not star_mode:
+            con.execute("UPDATE inventory SET status=? WHERE id=? AND tg_id=? AND status='owned'",("upgraded" if success else "burned",body.inventory_id,tg_id))
         if success:
-            con.execute("UPDATE inventory SET status='upgraded' WHERE id=?",(body.inventory_id,))
-            cur=con.execute("INSERT INTO inventory(tg_id,gift_id,acquired_at) VALUES(?,?,?)",(user["tg_id"],target["id"],now()))
+            cur=con.execute("INSERT INTO inventory(tg_id,gift_id,acquired_at) VALUES(?,?,?)",(tg_id,target["id"],now()))
             new_inventory_id=cur.lastrowid
-        else:
-            con.execute("UPDATE inventory SET status='burned' WHERE id=?",(body.inventory_id,))
-        log_action(con,user["tg_id"],user["tg_id"],"upgrade",f"{source['gift_id']}->{target['id']};chance={chance_bp};roll={roll};success={success}")
-    return {"success":success,"chance":chance_bp/100,"roll":roll,"gift_id":target["id"] if success else None,"inventory_id":new_inventory_id}
+        balance=con.execute("SELECT balance FROM users WHERE tg_id=?",(tg_id,)).fetchone()[0]
+        result={"success":success,"chance":chance_bp/100,"roll":roll,"gift_id":target["id"] if success else None,"inventory_id":new_inventory_id,"balance":balance}
+        if star_mode:
+            con.execute("INSERT INTO transactions(tg_id,type,amount,currency,status,reference,note,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                (tg_id,"upgrade_bet",-stake,"XTR","completed",body.request_id,json.dumps({"request":request_data,"result":result}),now()))
+        log_action(con,tg_id,tg_id,"upgrade",f"{'stars:'+str(stake) if star_mode else source['gift_id']}->{target['id']};chance={chance_bp};roll={roll};success={success}")
+    return result
 
 @app.post("/api/inventory/{inventory_id}/sell")
 def sell_inventory(inventory_id: int, user=Depends(current_user)):

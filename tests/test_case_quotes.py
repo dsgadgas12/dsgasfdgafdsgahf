@@ -88,7 +88,7 @@ class CaseQuoteTests(TestCase):
         outcomes=(case_odds.Outcome('loss',90,1),case_odds.Outcome('win',10,20))
         normal=case_odds.effective_weights('test',case_odds.LuckTier.normal,10,outcomes)
         super_=case_odds.effective_weights('test',case_odds.LuckTier.super,10,outcomes)
-        self.assertEqual(normal[1].weight,Fraction(12,100))
+        self.assertEqual(normal[1].weight,Fraction(14,100))
         self.assertEqual(super_,normal)
         self.assertNotEqual(normal[1].weight,Fraction(1,10))
 
@@ -102,7 +102,7 @@ class CaseQuoteTests(TestCase):
             old=tuple(case_odds.WeightedOutcome(o.outcome_id,Fraction(35,100)*Fraction(o.base_weight,good) if o.payout>case['price_stars'] else Fraction(65,100)*Fraction(o.base_weight,bad),o.payout) for o in outcomes)
             con.execute('UPDATE case_quotes SET tier=?,weights_json=?,weights_signature=? WHERE quote_id=?',('super',json.dumps(case_odds.serialize_weights(old)),case_odds.signature(old),q['quote_id']))
             con.execute("UPDATE users SET luck_tier='super' WHERE tg_id=101")
-        q2=self.quote();self.assertEqual(q2['win_chance_pct'],'12.00');self.assertEqual(q2['tier'],'normal')
+        q2=self.quote();self.assertEqual(q2['win_chance_pct'],'14.00');self.assertEqual(q2['tier'],'normal')
         r=self.client.post('/api/cases/oblachny/open',json={'quote_id':q['quote_id']},headers=self.user)
         self.assertEqual(r.status_code,200,r.text);result=r.json()
         self.assertEqual(result['tier'],'super');self.assertEqual(result['weights_signature'],case_odds.signature(old))

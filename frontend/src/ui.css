@@ -1109,3 +1109,31 @@ html.cloude-fullscreen .app-shell > .topbar {
 .case-odds-rtp svg{transition:transform .18s ease}.case-odds-details[open] .case-odds-rtp svg{transform:rotate(90deg)}
 .case-odds-inner{display:grid;gap:8px;padding:0 12px 12px}.case-odds-inner .case-quote-outcomes{max-height:230px}
 .quote-purchase-summary.compact{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:2px 6px;text-align:left;font-size:12px}.quote-purchase-summary.compact b{font-size:13px;white-space:nowrap}
+/* V19: small inline probability disclosure; no extra odds panels. */
+.case-odds-inline {display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;color:#a6abb4;font-size:10px;line-height:1.45;text-align:center;padding:0 4px;}
+.case-odds-inline .quote-refresh {min-height:28px;padding:4px 8px;}
+.prize-tile .prize-chance-inline {font-size:10px;font-weight:600;color:#aab8ca;font-variant-numeric:tabular-nums;}
+.upgrade-source-tabs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:4px;border-radius:14px;background:#17191d;}
+.upgrade-source-tabs button {display:flex;align-items:center;justify-content:center;gap:7px;min-height:39px;border:0;border-radius:10px;background:transparent;color:#a2aab6;font-size:13px;font-weight:650;}
+.upgrade-source-tabs button.active {background:#303640;color:#fff;}
+.upgrade-stars-card {display:flex;flex-direction:column;justify-content:center;align-items:center;gap:9px;min-width:0;padding:10px 6px;}
+.upgrade-stars-input {display:flex;align-items:center;justify-content:center;gap:5px;width:100%;min-width:0;}
+.upgrade-stars-input .currency-icon {width:23px;height:23px;flex-shrink:0;}
+.upgrade-stars-input input {width:100%;min-width:0;max-width:100px;border:0;border-radius:9px;background:#161a20;color:#fff;padding:9px 5px;text-align:center;font-size:20px;font-weight:750;font-variant-numeric:tabular-nums;}
+.upgrade-stars-card small {font-size:10px;color:#a4aab3;text-align:center;}
+.upgrade-stars-card .upgrade-invalid {color:#ff8585;}
+.upgrade-picker-grid.upgrade-picker-horizontal {grid-template-columns:none;grid-template-rows:repeat(2,minmax(0,auto));grid-auto-flow:column;grid-auto-columns:calc((100% - 16px)/3);overflow-x:auto;overflow-y:hidden;max-height:none;scrollbar-width:none;overscroll-behavior-x:contain;touch-action:pan-x;scroll-snap-type:x proximity;}
+.upgrade-picker-horizontal::-webkit-scrollbar {display:none;}
+.upgrade-picker-horizontal .upgrade-picker-item {scroll-snap-align:start;}
+.upgrade-scroll-track {position:relative;height:4px;width:100%;border-radius:8px;background:#ffffff12;overflow:hidden;}
+.upgrade-scroll-track>div {position:absolute;height:100%;background:#8795a7;border-radius:8px;}
+.upgrade-result-gifts>div>.currency-icon {width:54px;height:54px;object-fit:contain;}
+@media(max-width:350px){.upgrade-picker-grid.upgrade-picker-horizontal {grid-auto-columns:calc((100% - 8px)/2);}}
+
+/* V19: separate live spending from illustrative hourly rankings. */
+.leaderboard-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:4px;border-radius:13px;background:#1a1d23;}
+.leaderboard-tabs>button{min-height:38px;border:0;border-radius:10px;background:transparent;color:#a6acb7;font-size:12px;font-weight:650;transition:background .18s ease,color .18s ease;}
+.leaderboard-tabs>button.active{background:#323844;color:#fff;}
+.leaderboard-data-note{color:#a1a8b2;font-size:11px;line-height:1.45;margin:0;padding:0 3px;}
+.leader-demo-points{padding:10px 0;color:#a1a8b2;font-size:12px;}
+.leader-demo-points>b{color:#fff;font-size:18px;font-variant-numeric:tabular-nums;}

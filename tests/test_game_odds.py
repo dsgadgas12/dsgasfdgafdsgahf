@@ -21,8 +21,8 @@ class PublicGameOddsTests(TestCase):
         self.headers={'Authorization':'Bearer '+main.make_token(101)}
 
     def test_public_upgrade_limit_and_chance(self):
-        self.assertEqual(game_odds.upgrade_chance_bp(50,100),5250)
-        self.assertEqual(game_odds.upgrade_chance_bp(70,100),7350)
+        self.assertEqual(game_odds.upgrade_chance_bp(50,100),5500)
+        self.assertEqual(game_odds.upgrade_chance_bp(70,100),7500)
         self.assertEqual(game_odds.upgrade_chance_bp(75,100),7500)
         with self.assertRaises(ValueError):game_odds.upgrade_chance_bp(76,100)
         with main.connect() as con:
@@ -41,14 +41,14 @@ class PublicGameOddsTests(TestCase):
 
     def test_slots_public_rules_and_boundary(self):
         rules=self.client.get('/api/game-odds').json()
-        self.assertEqual(rules['slots_win_bp'],1200)
+        self.assertEqual(rules['slots_win_bp'],1400)
         self.assertEqual(self.client.post('/api/slots/spin',json={'bet':25,'expected_win_bp':1000},headers=self.headers).status_code,409)
-        with patch.object(main.secrets,'randbelow',side_effect=[1199,0]):
-            r=self.client.post('/api/slots/spin',json={'bet':25,'expected_win_bp':1200},headers=self.headers)
+        with patch.object(main.secrets,'randbelow',side_effect=[1399,0]):
+            r=self.client.post('/api/slots/spin',json={'bet':25,'expected_win_bp':1400},headers=self.headers)
         self.assertEqual(r.status_code,200,r.text);self.assertTrue(r.json()['won'])
-        self.assertEqual(r.json()['win_probability'],12)
-        with patch.object(main.secrets,'randbelow',return_value=1200):
-            r=self.client.post('/api/slots/spin',json={'bet':25,'expected_win_bp':1200},headers=self.headers)
+        self.assertEqual(r.json()['win_probability'],14)
+        with patch.object(main.secrets,'randbelow',return_value=1400):
+            r=self.client.post('/api/slots/spin',json={'bet':25,'expected_win_bp':1400},headers=self.headers)
         self.assertEqual(r.status_code,200,r.text);self.assertFalse(r.json()['won'])
 
     def test_min_mines(self):
