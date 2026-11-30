@@ -38,7 +38,7 @@ type CrashState = {
 type OwnedGift = { uid: string; giftId: string; acquiredAt: number };
 type Page = "games"|"leaders"|"shop"|"profile"|"cases"|"case-detail"|"free-case"|"upgrade"|"slots"|"crash"|"mines"|"admin";
 type PaymentMethod = "gram"|"stars"|"gift";
-const UI_BUILD = "20261129-deploy-14-4";
+const UI_BUILD = "20261130-deploy-15";
 const NAV_PAGES: Page[] = ["games","leaders","shop","profile","cases"];
 // Store only navigation preferences, never balances, inventory, credentials or payment results.
 function readUiSession():{page:Page;method:PaymentMethod;topup:boolean} {
@@ -279,6 +279,11 @@ function initCloudeViewport(tg: TelegramWebApp | undefined) {
     let unsupported = false;
     let attempts = 0;
     let lastAttempt = 0;
+    let autoCancelled = document.visibilityState === "hidden" || tg.isActive === false;
+    const cancelAuto = () => { autoCancelled = true; };
+    const visible = () => document.visibilityState !== "hidden" && tg.isActive !== false;
+    tg.onEvent?.("deactivated", cancelAuto);
+    document.addEventListener("visibilitychange", () => { if (!visible()) cancelAuto(); });
     const sync = () => {
         if (tg.isFullscreen === true) entered = true;
         root.classList.toggle("cloude-fullscreen", tg.isFullscreen === true);
@@ -287,7 +292,7 @@ function initCloudeViewport(tg: TelegramWebApp | undefined) {
     const expand = () => { try { tg.expand(); } catch (_) {} };
     const capable = !!tg.initData && typeof tg.requestFullscreen === "function" && (!tg.isVersionAtLeast || tg.isVersionAtLeast("8.0"));
     const request = () => {
-        if (!capable || unsupported || entered || tg.isFullscreen || attempts >= 2 || (attempts && Date.now() - lastAttempt < 850)) return;
+        if (autoCancelled || !visible() || !capable || unsupported || entered || tg.isFullscreen || attempts >= 2 || (attempts && Date.now() - lastAttempt < 850)) return;
         attempts++; lastAttempt = Date.now();
         try { tg.requestFullscreen?.(); } catch (_) { expand(); }
         sync();
@@ -302,8 +307,9 @@ function initCloudeViewport(tg: TelegramWebApp | undefined) {
         if (event?.error === "UNSUPPORTED") unsupported = true;
         if (event?.error === "ALREADY_FULLSCREEN") entered = true;
         sync();
-        if (!tg.isFullscreen) expand();
+        if (!tg.isFullscreen && !autoCancelled && visible()) expand();
     });
+    tg.onEvent?.("activated", sync);
     // A stable viewport event can arrive before the first timer.
     tg.onEvent?.("viewportChanged", (event?: {isStateStable?: boolean}) => {
         if (event?.isStateStable && !attempts) window.setTimeout(request, 180);
@@ -497,8 +503,8 @@ export default function App() {
       }catch{}finally{running=false;if(alive)timer=window.setTimeout(refresh,document.visibilityState==="hidden"?12000:5000);}
     };
     const onVisible=()=>{if(document.visibilityState==="visible")void refresh();};
-    void refresh();document.addEventListener("visibilitychange",onVisible);window.addEventListener("focus",onVisible);
-    return()=>{alive=false;window.clearTimeout(timer);document.removeEventListener("visibilitychange",onVisible);window.removeEventListener("focus",onVisible);};
+    void refresh();document.addEventListener("visibilitychange",onVisible);window.addEventListener("focus",onVisible);tg?.onEvent?.("activated",onVisible);
+    return()=>{alive=false;window.clearTimeout(timer);document.removeEventListener("visibilitychange",onVisible);window.removeEventListener("focus",onVisible);tg?.offEvent?.("activated",onVisible);};
   },[token,authStatus,byId]);
   useEffect(()=>{
     if(!token||!topupOpen||topupMethod!=="gram")return;
@@ -510,8 +516,8 @@ export default function App() {
       finally{running=false;if(alive)timer=window.setTimeout(refresh,5000);}
     };
     const onVisible=()=>{if(document.visibilityState==="visible")void refresh();};
-    void refresh();document.addEventListener("visibilitychange",onVisible);
-    return()=>{alive=false;window.clearTimeout(timer);document.removeEventListener("visibilitychange",onVisible);};
+    void refresh();document.addEventListener("visibilitychange",onVisible);tg?.onEvent?.("activated",onVisible);
+    return()=>{alive=false;window.clearTimeout(timer);document.removeEventListener("visibilitychange",onVisible);tg?.offEvent?.("activated",onVisible);};
   },[token,topupOpen,topupMethod]);
   useEffect(()=>{
     if(!token)return;
@@ -2132,7 +2138,7 @@ function AdminScreen({onBack,token,onToast,ownId,onRefresh}:{onBack:()=>void;tok
   };
   const searchUsers=async()=>{
     if(!token){onToast("Сначала подключи backend");return;}
-    try{setFound(await api<any[]>(`/api/admin/users?q=${encodeURIComponent(query)}`,undefined,"GET"));}
+    try{const rows=await api<any[]>(`/api/admin/users?q=${encodeURIComponent(query.trim())}`,undefined,"GET");setFound(rows);if(!rows.length)onToast("Пользователь не найден");}
     catch(e:any){onToast("Поиск: "+e.message);}
   };
   const loadStats=async()=>{
@@ -2165,7 +2171,7 @@ function AdminScreen({onBack,token,onToast,ownId,onRefresh}:{onBack:()=>void;tok
     <div className="admin-warning"><Shield size={19}/> Доступ к действиям проверяется на сервере по Telegram ID администратора.</div>
     <div className="admin-form">
       <label>Поиск пользователя по Telegram ID или username</label>
-      <div className="admin-search-row"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="ID или username"/><button className="admin-search-btn" onClick={searchUsers}><Search size={17}/></button></div>
+      <div className="admin-search-row"><input value={query} onChange={e=>{setQuery(e.target.value);setFound([]);setTgId("");}} onKeyDown={e=>{if(e.key==="Enter")void searchUsers();}} placeholder="ID или @username"/><button className="admin-search-btn" onClick={searchUsers}><Search size={17}/></button></div>
       {found.map(u=><button key={u.tg_id} className="admin-user-result" onClick={()=>setTgId(String(u.tg_id))}><span><b>{u.first_name||u.username||u.tg_id}</b><small>@{u.username||"без username"} · ID {u.tg_id}{isProfileRating(u.rating)?` · Уровень ${u.rating.level}`:""}</small></span><strong>{fmt(u.balance)} ⭐</strong></button>)}
       <Button kind="ghost" onClick={loadStats}>Обновить статистику</Button>
       {stats&&<div className="admin-stats"><span>Пользователи <b>{stats.users}</b></span><span>Предметы <b>{stats.inventory_items}</b></span><span>Начислено <b>{fmt(stats.credited_stars)} ⭐</b></span><span>Списано <b>{fmt(stats.spent_stars)} ⭐</b></span></div>}

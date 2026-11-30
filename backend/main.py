@@ -33,7 +33,7 @@ ADMIN_IDS = {x.strip() for x in os.getenv("ADMIN_TG_IDS", "").split(",") if x.st
 GIFTS_FILE = BASE / "catalog" / "gifts.json"
 CASES_FILE = BASE / "catalog" / "cases.json"
 
-APP_BUILD = "20261129-deploy-14-3"
+APP_BUILD = "20261130-deploy-15"
 
 app = FastAPI(title="CloudeGift API", version="0.1.0")
 app.add_middleware(
@@ -1332,11 +1332,20 @@ def redeem_promo(body: PromoBody, user=Depends(current_user)):
 
 @app.get("/api/admin/users")
 def admin_search(q: str="", admin=Depends(admin_user)):
+    raw = q.strip()
+    name = raw.lstrip("@").strip()
+    if raw.startswith("@") and not name:
+        return []
+    columns = "tg_id,username,first_name,balance,is_banned,created_at"
     with connect() as con:
-        if q.isdigit():
-            rows=con.execute("SELECT tg_id,username,first_name,balance,is_banned,created_at FROM users WHERE tg_id=?",(int(q),)).fetchall()
+        if not raw.startswith("@") and raw.isascii() and raw.isdigit():
+            if len(raw) > 16 or int(raw) > 2**52 - 1:
+                return []
+            rows = con.execute(f"SELECT {columns} FROM users WHERE tg_id=?", (int(raw),)).fetchall()
+        elif name:
+            rows = con.execute(f"SELECT {columns} FROM users WHERE instr(lower(username), lower(?)) > 0 ORDER BY CASE WHEN lower(username)=lower(?) THEN 0 ELSE 1 END,tg_id LIMIT 30", (name,name)).fetchall()
         else:
-            rows=con.execute("SELECT tg_id,username,first_name,balance,is_banned,created_at FROM users WHERE username LIKE ? LIMIT 30",(f"%{q}%",)).fetchall()
+            rows = con.execute(f"SELECT {columns} FROM users ORDER BY tg_id LIMIT 30").fetchall()
         result = [{**dict(row), "rating": profile_rating(con, row["tg_id"])} for row in rows]
     return result
 

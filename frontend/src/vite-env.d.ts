@@ -21,6 +21,8 @@ interface TelegramWebApp {
   ready(): void;
   expand(): void;
   isFullscreen?: boolean;
+  isActive?: boolean;
+  offEvent?(event: string, handler: (event?: any) => void): void;
   requestFullscreen?(): void;
   setHeaderColor?(color: string): void;
   onEvent?(event: string, handler: (event?: any) => void): void;

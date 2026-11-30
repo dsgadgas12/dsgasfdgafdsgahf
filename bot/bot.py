@@ -22,6 +22,7 @@ PROJECT_ROOT=os.path.abspath(os.path.join(os.path.dirname(__file__),".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0,PROJECT_ROOT)
 from backend.main import add_stars_from_payment, init_db, APP_BUILD
+from bot.launch import main_app_url, main_app_available
 
 bot=Bot(TOKEN,default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp=Dispatcher()
@@ -37,11 +38,13 @@ async def start(message:Message, command:CommandObject):
         params.append(("startapp",payload))
     url=urlunsplit(parts._replace(query=urlencode(params)))
     buttons = [[InlineKeyboardButton(text="☁️ Открыть Cloude Case",web_app=WebAppInfo(url=url))]]
-    if FULLSCREEN_MAIN_APP:
+    try:
         me = await bot.get_me()
-        if me.username:
-            query = urlencode({"startapp": payload, "mode": "fullscreen"})
-            buttons.insert(0,[InlineKeyboardButton(text="На весь экран",url=f"https://t.me/{me.username}?{query}")])
+        if main_app_available(me, FULLSCREEN_MAIN_APP):
+            buttons = [[InlineKeyboardButton(text="☁️ Открыть Cloude Case", url=main_app_url(me.username, payload))],
+                       [InlineKeyboardButton(text="Открыть обычным способом", web_app=WebAppInfo(url=url))]]
+    except Exception:
+        logging.exception("Не удалось проверить Main Mini App; оставляем обычную кнопку запуска")
     keyboard=InlineKeyboardMarkup(inline_keyboard=buttons)
     await message.answer(
         "☁️ <b>Добро пожаловать в CloudeGift!</b>\n\n"
