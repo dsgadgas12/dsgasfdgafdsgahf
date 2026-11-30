@@ -40,7 +40,7 @@ type CrashState = {
 type OwnedGift = { uid: string; giftId: string; acquiredAt: number };
 type Page = "games"|"leaders"|"shop"|"profile"|"cases"|"case-detail"|"free-case"|"upgrade"|"slots"|"crash"|"mines"|"admin";
 type PaymentMethod = "gram"|"stars"|"gift";
-const UI_BUILD = "20261130-deploy-17";
+const UI_BUILD = "20261130-deploy-18";
 const NAV_PAGES: Page[] = ["games","leaders","shop","profile","cases"];
 // Store only navigation preferences, never balances, inventory, credentials or payment results.
 function readUiSession():{page:Page;method:PaymentMethod;topup:boolean} {
@@ -548,6 +548,10 @@ export default function App() {
   },[toast]);
 
   function notify(detail:string,kind?:Notice["kind"],title?:string){
+    if(detail.includes("Подписка: ")){
+      setFreeCaseTaskCheck(null);setFreeCaseModalOpen(true);
+      kind="error";
+    }
     const type=kind||(/не удалось|не прош|не выполн|недостаточно|ошиб|не найден|потерян|пока не|не настро|некоррект|не подключ|не вернул/i.test(detail)?"error":/скопирован|добавлен|активирован|продан|выполнен|заявка принята/i.test(detail)?"success":"info");
     const headline=title||(type==="error"?"Не выполнено":type==="success"?"Готово":"Информация");
     setToast({id:++noticeId.current,title:headline,detail,kind:type});
@@ -651,8 +655,7 @@ export default function App() {
     }
   };
   const openFreeCaseChannel=()=>{
-    const url=freeCaseInfo?.channel_url;
-    if(!freeCaseInfo?.channel_configured || !url){notify("Ссылка на канал ещё не настроена");return;}
+    const url=freeCaseInfo?.channel_url||"https://t.me/CloudeCaseNews";
     openTelegramUrl(url);
   };
   const verifyFreeCaseTasks=async()=>{
@@ -665,9 +668,9 @@ export default function App() {
       setFreeCaseTaskCheck({channel:!!result.subscribed});
       if(result.tasks_complete){
         setFreeCaseModalOpen(false);
-        notify("Условия выполнены. Бесплатный кейс открыт для тебя");
-      }else if(!result.channel_configured){
-        notify("Канал ещё не подключён к настройкам бота");
+        notify("Подписка подтверждена","success");
+      }else if(!result.channel_configured||result.channel_available===false){
+        notify("Не удалось проверить канал. Попробуйте позже.");
       }else{
         notify("Не все условия выполнены");
       }
@@ -1004,12 +1007,12 @@ export default function App() {
         <div className="free-case-task-modal">
           <div className="free-case-task-heading">
             <h2>Подписка на канал</h2>
-            <p>Подпишитесь и подтвердите подписку</p>
+            <p>Для игры подпишитесь на канал и подтвердите подписку.</p>
           </div>
           <div className="free-case-task-list">
             <button type="button" className="free-case-task-row" onClick={openFreeCaseChannel}>
               <span className="free-case-task-icon channel"><Bot size={21} fill="currentColor" strokeWidth={1.6}/></span>
-              <span className="free-case-task-copy"><b>Подпишитесь на канал</b><small>И вернитесь сюда</small></span>
+              <span className="free-case-task-copy"><b>@CloudeCaseNews</b><small>Подписаться на канал</small></span>
               {freeCaseTaskCheck && <span className={`free-case-task-status ${freeCaseTaskCheck.channel?"ok":"bad"}`}>{freeCaseTaskCheck.channel?<Check size={13}/>:<X size={13}/>}</span>}
               {!freeCaseTaskCheck && <ChevronRight className="free-case-task-arrow" size={19}/>}
             </button>
@@ -1477,12 +1480,12 @@ function CaseDetail({token,c,opening,roulettePrizes,rouletteFastMode,openCount,f
           : <CaseMultiPreview c={c} count={count}/>}
 
     </div>
-    {c.id!=="free-case"&&<section className="case-quote" aria-label="Реальные шансы кейса">
-      {currentQuote?<><div className="case-quote-summary"><strong>Шанс приза выше ставки: {currentQuote.win_chance_pct}%</strong><small>{currentQuote.tier_label} · RTP {currentQuote.rtp_pct}% · {fmt(currentQuote.price)} ⭐ за кейс</small><small>Вероятности зафиксированы до {new Date(currentQuote.expires_at*1000).toLocaleTimeString("ru-RU")}. Для каждого открытия в пакете действуют эти же шансы.</small></div><div className="case-quote-outcomes">{currentQuote.items.map(i=><div key={i.outcome_id}><span>{i.outcome_id.startsWith("stars-")?`${i.payout} Stars`:byId.get(i.outcome_id)?.name||i.outcome_id}</span><span>{fmt(i.payout)} ⭐</span><strong>{i.chance_pct}%</strong></div>)}</div><small>RTP рассчитан по каталожной стоимости; это не гарантия возврата.</small></>:<small role="status">{quoteError||(!token?"Откройте через Telegram":"Загружаем действующие шансы…")}</small>}
+    {c.id!=="free-case"&&<section className="case-quote case-quote-compact" aria-label="Реальные шансы кейса">
+      {currentQuote?<details key={currentQuote.quote_id} className="case-odds-details"><summary><span>Шансы призов</span><span className="case-odds-rtp">RTP {currentQuote.rtp_pct}% <ChevronRight size={14}/></span></summary><div className="case-odds-inner"><small>Шансы зафиксированы до {new Date(currentQuote.expires_at*1000).toLocaleTimeString("ru-RU")}. Для каждого открытия в пакете действуют эти же шансы.</small><div className="case-quote-outcomes">{currentQuote.items.map(i=><div key={i.outcome_id}><span>{i.outcome_id.startsWith("stars-")?`${i.payout} Stars`:byId.get(i.outcome_id)?.name||i.outcome_id}</span><span>{fmt(i.payout)} ⭐</span><strong>{i.chance_pct}%</strong></div>)}</div><small>RTP рассчитан по каталожной стоимости; это не гарантия возврата.</small></div></details>:<small role="status">{quoteError||(!token?"Откройте через Telegram":"Загружаем шансы…")}</small>}
       {!quoteReady&&!opening&&!quoteBusy&&token&&<button type="button" className="quote-refresh" onClick={()=>setRevision(v=>v+1)}>Обновить шансы</button>}
     </section>}
     <div className="case-open-footer">
-      {c.id!=="free-case"&&currentQuote&&<div className="quote-purchase-summary"><span>{currentQuote.tier_label}</span><b>Шанс приза выше ставки: {currentQuote.win_chance_pct}%</b></div>}
+      {c.id!=="free-case"&&currentQuote&&<div className="quote-purchase-summary compact"><span>Приз дороже ставки</span><b>{currentQuote.win_chance_pct}%</b></div>}
       {c.id==="free-case" && freeCaseRemainingMs>0 && <div className="free-case-cooldown"><Clock3 size={14}/><b>{formatCompactCountdown(freeCaseRemainingMs)}</b></div>}
       <Button kind="primary" disabled={opening||(c.id==="free-case"?freeCaseRemainingMs>0:!quoteReady)} onClick={()=>{if(c.id==="free-case")onOpen(false);else if(currentQuote&&quoteReady&&currentQuote.expires_at*1000>Date.now())onOpen(fastMode,currentQuote);}}>
         {opening?"Открываем...":c.price_stars===0?"Открыть бесплатно":<>Открыть за <CurrencyIcon/> {fmt(totalCost)}</>}

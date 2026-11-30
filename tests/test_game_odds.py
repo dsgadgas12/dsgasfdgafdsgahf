@@ -11,6 +11,8 @@ class PublicGameOddsTests(TestCase):
         self.addCleanup(self.tmp.cleanup)
         p=patch.object(main,'DB_PATH',Path(self.tmp.name)/'test.sqlite3')
         p.start(); self.addCleanup(p.stop)
+        sub=patch.object(main,"get_free_case_subscription",return_value={"configured":True,"subscribed":True,"available":True})
+        sub.start(); self.addCleanup(sub.stop)
         main.init_db()
         with main.connect() as con:
             con.execute('INSERT INTO users(tg_id,username,balance,created_at) VALUES(?,?,?,?)',(101,'player',1000000,main.now()))
@@ -19,8 +21,8 @@ class PublicGameOddsTests(TestCase):
         self.headers={'Authorization':'Bearer '+main.make_token(101)}
 
     def test_public_upgrade_limit_and_chance(self):
-        self.assertEqual(game_odds.upgrade_chance_bp(50,100),5500)
-        self.assertEqual(game_odds.upgrade_chance_bp(70,100),7500)
+        self.assertEqual(game_odds.upgrade_chance_bp(50,100),5250)
+        self.assertEqual(game_odds.upgrade_chance_bp(70,100),7350)
         self.assertEqual(game_odds.upgrade_chance_bp(75,100),7500)
         with self.assertRaises(ValueError):game_odds.upgrade_chance_bp(76,100)
         with main.connect() as con:
@@ -39,14 +41,14 @@ class PublicGameOddsTests(TestCase):
 
     def test_slots_public_rules_and_boundary(self):
         rules=self.client.get('/api/game-odds').json()
-        self.assertEqual(rules['slots_win_bp'],1500)
+        self.assertEqual(rules['slots_win_bp'],1200)
         self.assertEqual(self.client.post('/api/slots/spin',json={'bet':25,'expected_win_bp':1000},headers=self.headers).status_code,409)
-        with patch.object(main.secrets,'randbelow',side_effect=[1499,0]):
-            r=self.client.post('/api/slots/spin',json={'bet':25,'expected_win_bp':1500},headers=self.headers)
+        with patch.object(main.secrets,'randbelow',side_effect=[1199,0]):
+            r=self.client.post('/api/slots/spin',json={'bet':25,'expected_win_bp':1200},headers=self.headers)
         self.assertEqual(r.status_code,200,r.text);self.assertTrue(r.json()['won'])
-        self.assertEqual(r.json()['win_probability'],15)
-        with patch.object(main.secrets,'randbelow',return_value=1500):
-            r=self.client.post('/api/slots/spin',json={'bet':25,'expected_win_bp':1500},headers=self.headers)
+        self.assertEqual(r.json()['win_probability'],12)
+        with patch.object(main.secrets,'randbelow',return_value=1200):
+            r=self.client.post('/api/slots/spin',json={'bet':25,'expected_win_bp':1200},headers=self.headers)
         self.assertEqual(r.status_code,200,r.text);self.assertFalse(r.json()['won'])
 
     def test_min_mines(self):

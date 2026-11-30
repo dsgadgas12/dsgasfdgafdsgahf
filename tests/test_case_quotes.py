@@ -24,6 +24,8 @@ class CaseQuoteTests(TestCase):
         main.init_db()
         with main.connect() as con:
             con.executemany('INSERT INTO users(tg_id,username,balance,created_at) VALUES(?,?,?,?)', [(99,'admin',1000000,main.now()),(101,'duplicate',1000000,main.now()),(102,'Duplicate',1000000,main.now()),(103,'unique',1000000,main.now())])
+        cls.subpatch=patch.object(main,"get_free_case_subscription",return_value={"configured":True,"subscribed":True,"available":True})
+        cls.subpatch.start()
         cls.client = TestClient(main.app)
         cls.admin = {'Authorization': 'Bearer '+main.make_token(99)}
         cls.user = {'Authorization': 'Bearer '+main.make_token(101)}
@@ -32,7 +34,7 @@ class CaseQuoteTests(TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.client.close()
-        cls.adminpatch.stop();cls.dbpatch.stop();cls.tmp.cleanup()
+        cls.subpatch.stop();cls.adminpatch.stop();cls.dbpatch.stop();cls.tmp.cleanup()
 
     def setUp(self):
         with main.connect() as con:
@@ -86,7 +88,7 @@ class CaseQuoteTests(TestCase):
         outcomes=(case_odds.Outcome('loss',90,1),case_odds.Outcome('win',10,20))
         normal=case_odds.effective_weights('test',case_odds.LuckTier.normal,10,outcomes)
         super_=case_odds.effective_weights('test',case_odds.LuckTier.super,10,outcomes)
-        self.assertEqual(normal[1].weight,Fraction(15,100))
+        self.assertEqual(normal[1].weight,Fraction(12,100))
         self.assertEqual(super_,normal)
         self.assertNotEqual(normal[1].weight,Fraction(1,10))
 
@@ -100,7 +102,7 @@ class CaseQuoteTests(TestCase):
             old=tuple(case_odds.WeightedOutcome(o.outcome_id,Fraction(35,100)*Fraction(o.base_weight,good) if o.payout>case['price_stars'] else Fraction(65,100)*Fraction(o.base_weight,bad),o.payout) for o in outcomes)
             con.execute('UPDATE case_quotes SET tier=?,weights_json=?,weights_signature=? WHERE quote_id=?',('super',json.dumps(case_odds.serialize_weights(old)),case_odds.signature(old),q['quote_id']))
             con.execute("UPDATE users SET luck_tier='super' WHERE tg_id=101")
-        q2=self.quote();self.assertEqual(q2['win_chance_pct'],'15.00');self.assertEqual(q2['tier'],'normal')
+        q2=self.quote();self.assertEqual(q2['win_chance_pct'],'12.00');self.assertEqual(q2['tier'],'normal')
         r=self.client.post('/api/cases/oblachny/open',json={'quote_id':q['quote_id']},headers=self.user)
         self.assertEqual(r.status_code,200,r.text);result=r.json()
         self.assertEqual(result['tier'],'super');self.assertEqual(result['weights_signature'],case_odds.signature(old))

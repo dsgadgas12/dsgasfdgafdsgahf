@@ -36,7 +36,7 @@ ADMIN_IDS = {x.strip() for x in os.getenv("ADMIN_TG_IDS", "").split(",") if x.st
 GIFTS_FILE = BASE / "catalog" / "gifts.json"
 CASES_FILE = BASE / "catalog" / "cases.json"
 
-APP_BUILD = "20261130-deploy-17"
+APP_BUILD = "20261130-deploy-18"
 
 app = FastAPI(title="CloudeGift API", version="0.1.0")
 app.add_middleware(
@@ -305,17 +305,28 @@ def telegram_api(method: str, payload: dict):
 
 def get_free_case_subscription(tg_id: int):
     if not FREE_CASE_CHANNEL or not BOT_TOKEN:
-        return {"configured": False, "subscribed": False}
+        return {"configured": False, "subscribed": False, "available": False}
     try:
         member = telegram_api("getChatMember", {"chat_id": FREE_CASE_CHANNEL, "user_id": tg_id})
+        if not isinstance(member, dict) or "status" not in member:
+            return {"configured": True, "subscribed": False, "available": False}
         status = member.get("status")
         subscribed = status in ("creator", "administrator", "member") or (
             status == "restricted" and bool(member.get("is_member"))
         )
-        return {"configured": True, "subscribed": subscribed}
+        return {"configured": True, "subscribed": subscribed, "available": True}
     except HTTPException:
-        # A missing admin permission, wrong channel ID or unavailable user is never treated as success.
-        return {"configured": True, "subscribed": False}
+        # Fail closed, without exposing Telegram credentials or network errors.
+        return {"configured": True, "subscribed": False, "available": False}
+
+
+def require_game_subscription(tg_id: int):
+    """New gameplay only; never block withdrawals, refunds or active-round settlement."""
+    channel = get_free_case_subscription(tg_id)
+    if not channel["configured"] or not channel.get("available", True):
+        raise HTTPException(503, "Подписка: не удалось проверить канал. Попробуйте позже.")
+    if not channel["subscribed"]:
+        raise HTTPException(403, "Подписка: сначала подпишитесь на канал и подтвердите подписку.")
 
 
 def get_free_case_task_state(tg_id: int):
@@ -327,6 +338,7 @@ def get_free_case_task_state(tg_id: int):
         "share_complete": True,
         "channel_configured": channel["configured"],
         "subscribed": channel["subscribed"],
+        "channel_available": channel.get("available", True),
         "channel_url": FREE_CASE_CHANNEL_URL,
         "tasks_complete": channel["configured"] and channel["subscribed"],
     }
@@ -635,6 +647,7 @@ def case_quote(case_id: str, count: int = 1, user=Depends(current_user)):
 
 
 def open_quoted_cases(tg_id: int, case_id: str, quote_id: str, count: int):
+    require_game_subscription(tg_id)
     # Quote ownership, debit, RNG, rewards and consumption are one transaction.
     # A second concurrent request cannot consume the same quote.
     with connect() as con:
@@ -794,11 +807,7 @@ def complete_free_case_share(body: FreeCaseShareConfirmBody, user=Depends(curren
 
 @app.post("/api/free-case/open")
 def open_free_case(user=Depends(current_user)):
-    tasks = get_free_case_task_state(user["tg_id"])
-    if not tasks["channel_configured"]:
-        raise HTTPException(503, "Канал бесплатного кейса ещё не настроен")
-    if not tasks["subscribed"]:
-        raise HTTPException(403, "Сначала выполни условия бесплатного кейса")
+    require_game_subscription(user["tg_id"])
 
     with connect() as con:
         con.execute("BEGIN IMMEDIATE")
@@ -900,6 +909,7 @@ def game_odds():
 
 @app.post("/api/upgrades")
 def upgrade(body: UpgradeBody, user=Depends(current_user)):
+    require_game_subscription(user["tg_id"])
     with connect() as con:
         con.execute("BEGIN IMMEDIATE")
         source=con.execute("""SELECT i.*,g.price_stars FROM inventory i JOIN gifts g ON g.id=i.gift_id
@@ -1088,6 +1098,7 @@ class SlotsSpinBody(BaseModel):
 @app.post("/api/slots/spin")
 def slots_spin(body: SlotsSpinBody, user=Depends(current_user)):
     """Public, account-independent NFT probability."""
+    require_game_subscription(user["tg_id"])
     if body.expected_win_bp != SLOTS_WIN_BP:
         raise HTTPException(409,"Шанс изменился. Обновите приложение перед ставкой.")
     with connect() as con:
@@ -1162,6 +1173,7 @@ def mines_active(user=Depends(current_user)):
 
 @app.post("/api/mines/start")
 def mines_start(body:MinesStartBody,user=Depends(current_user)):
+    require_game_subscription(user["tg_id"])
     if body.grid_size not in (3,5,7):raise HTTPException(400,"Размер поля должен быть 3, 5 или 7")
     total=body.grid_size*body.grid_size
     if body.mine_count<MIN_MINES or body.mine_count>=total:raise HTTPException(400,f"Количество мин должно быть от {MIN_MINES} до размера поля минус 1")
@@ -1230,6 +1242,7 @@ def mines_cashout(game_id:int,user=Depends(current_user)):
 
 @app.post("/api/crash/bet")
 def crash_bet(body: CrashBetBody, user=Depends(current_user)):
+    require_game_subscription(user["tg_id"])
     with connect() as con:
         con.execute("BEGIN IMMEDIATE")
         round_row=_ensure_crash_round(con)
