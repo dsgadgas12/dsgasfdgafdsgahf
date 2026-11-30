@@ -58,7 +58,7 @@ def account(con, tg_id):
 def issue_quote(con, tg_id, case_id, count=1):
     user = account(con, tg_id)
     case, outcomes = catalog_case(con, case_id)
-    tier = LuckTier(user['luck_tier'])
+    tier = LuckTier.normal
     weights = effective_weights(case_id, tier, case['price_stars'], outcomes)
     sig = signature(weights)
     t = time.time()
@@ -88,7 +88,7 @@ def get_quote(con, tg_id, case_id, quote_id, count):
 
 
 def user_summary(con, row):
-    tier = LuckTier(row['luck_tier'])
+    tier = LuckTier.normal
     cases = []
     for c in con.execute('SELECT id FROM cases WHERE is_active=1 AND price_stars>0 ORDER BY price_stars,id').fetchall():
         case, outcomes = catalog_case(con,c['id'])

@@ -12,11 +12,13 @@ import {
 import { api, setAuthToken, accountSnapshot } from "./api";
 
 
+
 type GiftItem = {
   id: string; name: string; price_stars: number;
   image: string | null; rarity: string; image_status: string;
 };
-type CasePrize = { gift_id: string; weight_bp: number };
+type CasePrize = { gift_id: string; weight_bp: number; chance_pct?:string; tier?:string };
+type CaseQuote = {quote_id:string;case_id:string;tier:string;tier_label:string;count:number;price:number;total_cost:number;expires_at:number;win_chance_pct:string;rtp_pct:string;items:{outcome_id:string;chance_pct:string;payout:number}[]};
 type CaseItem = {
   id: string; name: string; price_stars: number; category: "stars"|"nft";
   theme: string; description: string; banner?: string; items: CasePrize[];
@@ -38,7 +40,7 @@ type CrashState = {
 type OwnedGift = { uid: string; giftId: string; acquiredAt: number };
 type Page = "games"|"leaders"|"shop"|"profile"|"cases"|"case-detail"|"free-case"|"upgrade"|"slots"|"crash"|"mines"|"admin";
 type PaymentMethod = "gram"|"stars"|"gift";
-const UI_BUILD = "20261130-deploy-15";
+const UI_BUILD = "20261130-deploy-17";
 const NAV_PAGES: Page[] = ["games","leaders","shop","profile","cases"];
 // Store only navigation preferences, never balances, inventory, credentials or payment results.
 function readUiSession():{page:Page;method:PaymentMethod;topup:boolean} {
@@ -360,6 +362,7 @@ export default function App() {
   const [modalInventoryUid,setModalInventoryUid]=useState("");
   const [upgradeInitialUid,setUpgradeInitialUid]=useState("");
   const [resultGift,setResultGift]=useState<GiftItem|null>(null);
+  const [resultChance,setResultChance]=useState<string|undefined>(undefined);
   const [lastWonInventoryUid,setLastWonInventoryUid]=useState("");
   const [resultStars,setResultStars]=useState<number|null>(null);
   const [roulettePrizes,setRoulettePrizes]=useState<CasePrize[]|null>(null);
@@ -672,12 +675,13 @@ export default function App() {
     finally{setFreeCaseChecking(false);endAction();}
   };
 
-  async function openCase(c:CaseItem,fast=false) {
+  async function openCase(c:CaseItem,fast=false,quote?:CaseQuote) {
     if(!token){notify("Открой приложение через Telegram, чтобы играть");return;}
     if(opening||!beginAction())return;
     try {
     const count=c.id==="free-case"?1:Math.max(1,Math.min(5,caseOpenCount));
-    const totalCost=c.price_stars*count;
+    if(c.id!=="free-case"&&(!quote||quote.case_id!==c.id||quote.count!==count||quote.expires_at*1000<=Date.now())){notify("Обновите шансы перед открытием");return;}
+    const totalCost=c.id==="free-case"?0:quote!.total_cost;
     if(c.id==="free-case"){
       try{
         const info:any=await refreshFreeCaseInfo();
@@ -699,6 +703,7 @@ export default function App() {
     setRouletteFastMode(c.id==="free-case"?false:fast);
     setBatchResults(null);
     setResultGift(null);
+    setResultChance(undefined);
     setResultStars(null);
     setLastWonInventoryUid("");
     try {
@@ -717,9 +722,9 @@ export default function App() {
           prizes=[{gift_id:`stars-${res.star_reward||2}`,weight_bp:0}];
         }
       } else {
-        const res:any=await api(`/api/cases/${c.id}/open-batch`,{count});
+        const res:any=await api(`/api/cases/${c.id}/open-batch`,{count,quote_id:quote!.quote_id});
         setBalance(res.balance);
-        prizes=(res.results||[]).map((result:any)=>({gift_id:result.gift_id,weight_bp:0}));
+        prizes=(res.results||[]).map((result:any)=>({gift_id:result.gift_id,weight_bp:0,chance_pct:result.chance_pct,tier:result.tier}));
         let lastUid="";
         (res.results||[]).forEach((result:any)=>{
           if(!String(result.gift_id).startsWith("stars-")&&!result.inventory_id)throw new Error("Сервер не вернул ID выигранного NFT");
@@ -744,6 +749,7 @@ export default function App() {
     setRouletteFastMode(false);
     if(prizes.length===1){
       const prize=prizes[0];
+      setResultChance(prize.chance_pct);
       if(isStarPrize(prize))setResultStars(starPrizeAmount(prize));
       else {const gift=byId.get(prize.gift_id);if(gift)setResultGift(gift);}
     }else setBatchResults(prizes);
@@ -897,7 +903,7 @@ export default function App() {
       {page==="games" && <GamesHome onOpen={go} onToast={notify}/>}
       {page==="cases" && <CasesScreen onChoose={(c)=>{setActiveCase(c);setCaseOpenCount(1);setCaseFastMode(false);go("case-detail");}}/>}
       {page==="free-case" && <FreeCasesScreen onChoose={(c)=>{setActiveCase(c);setCaseOpenCount(1);setCaseFastMode(false);go("case-detail");}}/>}
-      {page==="case-detail" && activeCase && <CaseDetail c={activeCase} opening={opening} roulettePrizes={roulettePrizes} rouletteFastMode={rouletteFastMode} openCount={caseOpenCount} fastMode={caseFastMode} onFastModeChange={setCaseFastMode} onCountChange={setCaseOpenCount} freeCaseRemainingMs={freeCaseRemainingMs} onOpen={(fast)=>openCase(activeCase,fast)} onRouletteComplete={finishRoulette}/>}
+      {page==="case-detail" && activeCase && <CaseDetail token={token} c={activeCase} opening={opening} roulettePrizes={roulettePrizes} rouletteFastMode={rouletteFastMode} openCount={caseOpenCount} fastMode={caseFastMode} onFastModeChange={setCaseFastMode} onCountChange={setCaseOpenCount} freeCaseRemainingMs={freeCaseRemainingMs} onOpen={(fast,quote)=>openCase(activeCase,fast,quote)} onRouletteComplete={finishRoulette}/>}
       {page==="shop" && <ShopScreen items={shopItems} search={search} setSearch={setSearch} sort={sort} setSort={setSort} rarity={rarityFilter} setRarity={setRarityFilter} onGift={(g)=>openGiftModal(g)} />}
       {page==="leaders" && <LeadersScreen token={token} photoUrl={photoUrl} onSelect={(row,rank)=>{tap();setLeaderSelection({row,rank});}}/>}
       {page==="profile" && <ProfileScreen token={token} userId={userId} onCases={()=>go("cases")} onLeaders={()=>goRoot("leaders")} name={displayName} photoUrl={photoUrl} balance={balance} inventory={inventory} onTopup={showTopup} onWithdraw={startStarsWithdrawal} onGift={(g,uid)=>openGiftModal(g,uid)} onAdmin={()=>go("admin")} isAdmin={adminAllowed} onRating={rating=>{tap();setRatingSelection(rating);}}/> }
@@ -955,7 +961,7 @@ export default function App() {
         <div className="result-modal">
           <div className="result-label"><Sparkles size={16}/> Результат открытия</div>
           <div className="result-art"><GiftImage gift={resultGift}/></div>
-          <h2>{resultGift.name}</h2>
+          <h2>{resultGift.name}</h2>{resultChance!==undefined&&<p className="modal-hint">Шанс этого приза: {resultChance}%</p>}
           <div className={`rarity ${rarityClass(resultGift.rarity)}`}>{resultGift.rarity}</div>
           <StarPrice value={resultGift.price_stars}/>
           <div className="result-actions">
@@ -969,7 +975,7 @@ export default function App() {
         <div className="result-modal star-result-modal">
           <div className="result-label"><Sparkles size={16}/> Результат открытия</div>
           <div className={`star-prize-visual result-star-visual ${starTier(resultStars)}`}><CurrencyIcon/><b>{fmt(resultStars)}</b></div>
-          <h2>Тебе выпало {fmt(resultStars)} звёзд</h2>
+          <h2>Тебе выпало {fmt(resultStars)} звёзд</h2>{resultChance!==undefined&&<p className="modal-hint">Шанс этого приза: {resultChance}%</p>}
           <p className="modal-hint">Звёзды уже зачислены на баланс</p>
           <Button onClick={()=>setResultStars(null)}>Отлично</Button>
         </div>
@@ -985,7 +991,7 @@ export default function App() {
               return <div className="batch-result-item" key={`${prize.gift_id}-${index}`}>
                 <div className="batch-result-art">{isStarPrize(prize)?<PrizeVisual prize={prize}/>:gift?<GiftImage gift={gift}/>:<Package/>}</div>
                 <b>{prizeName(prize,byId)}</b>
-                <StarPrice value={value}/>
+                <StarPrice value={value}/>{prize.chance_pct!==undefined&&<small>Шанс {prize.chance_pct}%</small>}
               </div>;
             })}
           </div>
@@ -1133,12 +1139,12 @@ function LiveFeed({items}:{items:any[]}) {
         ? <motion.div className="live-prize live-prize-stars" key={item.id}
             initial={{opacity:0,x:12,scale:.9}} animate={{opacity:1,x:0,scale:1}}
             transition={{duration:.22,ease:"easeOut"}}>
-            <CurrencyIcon/><b>{fmt(item.star_reward)}</b>
+            <CurrencyIcon/><b>{fmt(item.star_reward)}</b>{item.type==="case_open"&&item.luck_tier!=="normal"&&<small className="live-partner-tag">{item.luck_tier?"Партнёр":"Архив"}</small>}
           </motion.div>
         : <motion.div className="live-prize live-prize-gift" key={item.id}
             initial={{opacity:0,x:12,scale:.88}} animate={{opacity:1,x:0,scale:1}}
             transition={{duration:.22,ease:"easeOut"}}>
-            <img src={`/${String(item.gift_image)}`} alt="" loading="lazy"/>
+            <img src={`/${String(item.gift_image)}`} alt="" loading="lazy"/>{item.type==="case_open"&&item.luck_tier!=="normal"&&<small className="live-partner-tag">{item.luck_tier?"Партнёр":"Архив"}</small>}
           </motion.div>
       )}
     </div>
@@ -1199,6 +1205,13 @@ function GamesHome({onOpen}:{onOpen:(p:Page)=>void;onToast:(s:string)=>void}) {
 }
 
 
+type GameRules = {upgrade_boost_numerator:number;upgrade_boost_denominator:number;upgrade_cap_bp:number;slots_win_bp:number;min_mines:number};
+function useGameRules(){
+  const [rules,setRules]=useState<GameRules|null>(null);
+  useEffect(()=>{let active=true;api<GameRules>("/api/game-odds").then(r=>{if(active)setRules(r);}).catch(()=>{});return()=>{active=false;};},[]);
+  return rules;
+}
+
 type SlotsSpinResult = { won:boolean; gift:GiftItem|null; gift_id:string|null; inventory_id:number|null; balance:number; bet:number; roll:number; win_probability:number };
 
 // The promise resolves only after the final transform has had a chance to paint.
@@ -1221,6 +1234,7 @@ const slotFive=(pool:GiftItem[])=>Array.from({length:5},()=>slotRandom(pool));
 function SlotsScreen({balance,setBalance,token,onToast,onPrize,onBusy}:{balance:number;setBalance:React.Dispatch<React.SetStateAction<number>>;token:string;onToast:(s:string)=>void;onPrize:(giftId:string,uid:string)=>string;onBusy:(busy:boolean)=>void}) {
   const {gifts}=React.useContext(CatalogContext);
   const pool=useMemo(()=>gifts.filter(g=>g.image_status!=="star"),[gifts]);
+  const rules=useGameRules();
   const reduced=useReducedMotion();
   const [bet,setBet]=useState(25);
   const [busy,setBusy]=useState(false);
@@ -1261,12 +1275,13 @@ function SlotsScreen({balance,setBalance,token,onToast,onPrize,onBusy}:{balance:
   const changeBet=(delta:number)=>setBet(current=>Math.max(25,Math.min(1_000_000,balance,current+delta)));
   const spin=async()=>{
     if(spinLock.current)return;
+    if(!rules){onToast("Шансы пока недоступны. Открой раздел заново.");return;}
     if(!token){onToast("Открой Mini App через Telegram");return;}
     if(!Number.isInteger(bet)||bet<25||bet>balance){onToast("Ставка минимум 25 ⭐ и не больше баланса");return;}
     if(pool.length<3){onToast("Каталог подарков недоступен");return;}
     spinLock.current=true;onBusy(true);setBusy(true);setResult(null);tap();
     try{
-      const response=await api<SlotsSpinResult>("/api/slots/spin",{bet});
+      const response=await api<SlotsSpinResult>("/api/slots/spin",{bet,expected_win_bp:rules.slots_win_bp});
       setBalance(response.balance);
       if(response.won&&(!response.gift||!response.inventory_id))throw new Error("Сервер не вернул выигранный подарок");
       const final=Array.from({length:5},()=>slotFive(pool));
@@ -1281,7 +1296,7 @@ function SlotsScreen({balance,setBalance,token,onToast,onPrize,onBusy}:{balance:
     }catch(error:any){spinLock.current=false;onBusy(false);setBusy(false);onToast("Не удалось запустить слоты: "+error.message);}
   };
   return <div className="page-stack slots-page slots-five-page">
-    <div className="page-title"><h1>Слоты</h1></div>
+    <div className="page-title"><h1>Слоты</h1><p>{rules?`Шанс NFT: ${rules.slots_win_bp/100}% за вращение`:"Загружаем шансы…"}</p></div>
     <section className="slot5-machine" aria-label="Поле из 25 символов">
       <div className="slot5-top"><span><CurrencyIcon/><AnimatedBalance value={result?.won&&result.gift?result.gift.price_stars:0}/></span><small>{result?.won?"Подарок":spinning?"Вращение":"Выигрыш"}</small></div>
       <div className={`slot5-board ${spinning?"is-spinning":""} ${result?.won?"is-win":""}`}>
@@ -1298,7 +1313,7 @@ function SlotsScreen({balance,setBalance,token,onToast,onPrize,onBusy}:{balance:
     <section className="slot5-controls">
       <div className="slot5-bet"><label><CurrencyIcon/><input aria-label="Ставка в Stars" type="number" min="25" max={Math.max(25,balance)} step="25" value={bet} disabled={busy} onChange={event=>setBet(Math.max(25,Math.min(1_000_000,Math.floor(Number(event.target.value)||25))))}/></label>
         <button type="button" aria-label="Уменьшить ставку" disabled={busy||bet<=25} onClick={()=>changeBet(-25)}><Minus size={19}/></button><button type="button" aria-label="Увеличить ставку" disabled={busy||bet>=balance||bet>=1_000_000} onClick={()=>changeBet(25)}><Plus size={19}/></button></div>
-      <button type="button" className="slot5-spin" onClick={spin} disabled={busy||balance<bet||pool.length<3}>{busy?<><span className="slots-spinner"/>{spinning?"Крутится…":"Запуск…"}</>:"Крутить"}</button>
+      <button type="button" className="slot5-spin" onClick={spin} disabled={!rules||busy||balance<bet||pool.length<3}>{busy?<><span className="slots-spinner"/>{spinning?"Крутится…":"Запуск…"}</>:"Крутить"}</button>
       {balance<bet&&<small className="slot5-hint">Недостаточно звёзд</small>}
     </section>
   </div>;
@@ -1427,11 +1442,27 @@ function CaseCard({c,onClick}:{c:CaseItem;onClick:()=>void}) {
     <span className="live-case-name">{c.name}</span>
   </button>;
 }
-function CaseDetail({c,opening,roulettePrizes,rouletteFastMode,openCount,fastMode,onFastModeChange,onCountChange,freeCaseRemainingMs,onOpen,onRouletteComplete}:{c:CaseItem;opening:boolean;roulettePrizes:CasePrize[]|null;rouletteFastMode:boolean;openCount:number;fastMode:boolean;onFastModeChange:(value:boolean)=>void;onCountChange:(count:number)=>void;freeCaseRemainingMs:number;onOpen:(fast:boolean)=>void;onRouletteComplete:()=>void}) {
+function CaseDetail({token,c,opening,roulettePrizes,rouletteFastMode,openCount,fastMode,onFastModeChange,onCountChange,freeCaseRemainingMs,onOpen,onRouletteComplete}:{token:string;c:CaseItem;opening:boolean;roulettePrizes:CasePrize[]|null;rouletteFastMode:boolean;openCount:number;fastMode:boolean;onFastModeChange:(value:boolean)=>void;onCountChange:(count:number)=>void;freeCaseRemainingMs:number;onOpen:(fast:boolean,quote?:CaseQuote)=>void;onRouletteComplete:()=>void}) {
   const {byId}=React.useContext(CatalogContext);
   const prizes=c.items.map(item=>({item,gift:byId.get(item.gift_id)})).sort((a,b)=>Number(isStarPrize(a.item))-Number(isStarPrize(b.item)));
   const count=c.id==="free-case"?1:Math.max(1,Math.min(5,openCount));
-  const totalCost=c.price_stars*count;
+  const [quote,setQuote]=useState<CaseQuote|null>(null);
+  const [quoteError,setQuoteError]=useState("");
+  const [revision,setRevision]=useState(0);
+  const [clock,setClock]=useState(Date.now());
+  const [quoteBusy,setQuoteBusy]=useState(false);
+  useEffect(()=>{const timer=window.setInterval(()=>setClock(Date.now()),500);return()=>window.clearInterval(timer);},[]);
+  useEffect(()=>{
+    if(opening)return;
+    let active=true;setQuote(null);setQuoteError("");
+    if(c.id==="free-case"||!token){setQuoteBusy(false);return;}
+    setQuoteBusy(true);
+    api<CaseQuote>(`/api/cases/${encodeURIComponent(c.id)}/quote?count=${count}`).then(q=>{if(active)setQuote(q);}).catch(e=>{if(active)setQuoteError(e.message);}).finally(()=>{if(active)setQuoteBusy(false);});
+    return()=>{active=false;};
+  },[c.id,count,token,opening,revision]);
+  const currentQuote=quote?.case_id===c.id&&quote.count===count?quote:null;
+  const quoteReady=!!currentQuote&&currentQuote.expires_at*1000>clock&&!quoteBusy;
+  const totalCost=currentQuote?.total_cost??c.price_stars*count;
   const multiHeight=count>1?Math.max(235,count*62+72):undefined;
   const countOptions=c.id==="free-case"?[1]:[1,2,3,4,5];
   return <div className="page-stack case-detail-page">
@@ -1446,9 +1477,14 @@ function CaseDetail({c,opening,roulettePrizes,rouletteFastMode,openCount,fastMod
           : <CaseMultiPreview c={c} count={count}/>}
 
     </div>
+    {c.id!=="free-case"&&<section className="case-quote" aria-label="Реальные шансы кейса">
+      {currentQuote?<><div className="case-quote-summary"><strong>Шанс приза выше ставки: {currentQuote.win_chance_pct}%</strong><small>{currentQuote.tier_label} · RTP {currentQuote.rtp_pct}% · {fmt(currentQuote.price)} ⭐ за кейс</small><small>Вероятности зафиксированы до {new Date(currentQuote.expires_at*1000).toLocaleTimeString("ru-RU")}. Для каждого открытия в пакете действуют эти же шансы.</small></div><div className="case-quote-outcomes">{currentQuote.items.map(i=><div key={i.outcome_id}><span>{i.outcome_id.startsWith("stars-")?`${i.payout} Stars`:byId.get(i.outcome_id)?.name||i.outcome_id}</span><span>{fmt(i.payout)} ⭐</span><strong>{i.chance_pct}%</strong></div>)}</div><small>RTP рассчитан по каталожной стоимости; это не гарантия возврата.</small></>:<small role="status">{quoteError||(!token?"Откройте через Telegram":"Загружаем действующие шансы…")}</small>}
+      {!quoteReady&&!opening&&!quoteBusy&&token&&<button type="button" className="quote-refresh" onClick={()=>setRevision(v=>v+1)}>Обновить шансы</button>}
+    </section>}
     <div className="case-open-footer">
+      {c.id!=="free-case"&&currentQuote&&<div className="quote-purchase-summary"><span>{currentQuote.tier_label}</span><b>Шанс приза выше ставки: {currentQuote.win_chance_pct}%</b></div>}
       {c.id==="free-case" && freeCaseRemainingMs>0 && <div className="free-case-cooldown"><Clock3 size={14}/><b>{formatCompactCountdown(freeCaseRemainingMs)}</b></div>}
-      <Button kind="primary" disabled={opening||(c.id==="free-case"&&freeCaseRemainingMs>0)} onClick={()=>onOpen(c.id==="free-case"?false:fastMode)}>
+      <Button kind="primary" disabled={opening||(c.id==="free-case"?freeCaseRemainingMs>0:!quoteReady)} onClick={()=>{if(c.id==="free-case")onOpen(false);else if(currentQuote&&quoteReady&&currentQuote.expires_at*1000>Date.now())onOpen(fastMode,currentQuote);}}>
         {opening?"Открываем...":c.price_stars===0?"Открыть бесплатно":<>Открыть за <CurrencyIcon/> {fmt(totalCost)}</>}
       </Button>
       <div className="case-open-controls">
@@ -1460,7 +1496,6 @@ function CaseDetail({c,opening,roulettePrizes,rouletteFastMode,openCount,fastMod
     </div>
     <div className="section-row"><h2>Что может выпасть</h2><span className="muted">{prizes.length} призов</span></div>
     {!opening&&<div className="reel-preview-note"><span className="live-dot"/> {count>1?`Одновременно откроется ${count} кейса`:"Внутри кейса — оригинальные Telegram Gifts"}</div>}
-    {c.id!=="free-case"&&<div className="case-pity-note"><Shield size={15}/><span>Дорогой NFT гарантирован на каждом 20-м открытии этого кейса. В обычных открытиях: NFT, 100 ⭐ (5%) или 300 ⭐ (1,5%).</span></div>}
     <div className="prize-carousel">
       {prizes.map(({item,gift})=>{
         const value=isStarPrize(item)?starPrizeAmount(item):(gift?.price_stars||0);
@@ -1753,7 +1788,9 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
   const sourceGift=source?byId.get(source.giftId):undefined;
   const targets=gifts.filter(g=>sourceGift&&sourceGift.price_stars>0&&g.price_stars*3>=sourceGift.price_stars*4).sort((a,b)=>a.price_stars-b.price_stars);
   const target=targets.find(g=>g.id===targetId);
-  const chance=sourceGift&&target?Math.floor(sourceGift.price_stars*10000/target.price_stars)/100:0;
+  const rules=useGameRules();
+  const chanceBp=sourceGift&&target&&rules?Math.min(rules.upgrade_cap_bp,Math.floor(sourceGift.price_stars*10000*rules.upgrade_boost_numerator/(target.price_stars*rules.upgrade_boost_denominator))):0;
+  const chance=chanceBp/100;
   const quickTarget=(mult:number)=>{
     if(!sourceGift)return;
     const next=targets.find(g=>g.price_stars>=sourceGift.price_stars*mult);
@@ -1762,13 +1799,14 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
   const run=async()=>{
     if(!source||!sourceGift||!target){onToast("Выбери исходный и целевой подарок");return;}
     if(running.current)return;
+    if(!rules){onToast("Шансы пока недоступны. Открой раздел заново.");return;}
     running.current=true;onBusy(true);setDisplayChance(chance);setSpinning(true);setSettled(null);setOutcome(null);tap();
     try {
       let success:boolean;
       let finalChance=chance;
       let newInventoryId:string|undefined;
       if(!token || !/^\d+$/.test(source.uid))throw new Error("Открой бота заново и выбери подарок из инвентаря");
-      const result:any=await api("/api/upgrades",{inventory_id:Number(source.uid),target_gift_id:target.id});
+      const result:any=await api("/api/upgrades",{inventory_id:Number(source.uid),target_gift_id:target.id,expected_chance_bp:chanceBp});
       success=!!result.success;
       finalChance=result.chance;
       newInventoryId=result.inventory_id?String(result.inventory_id):undefined;
@@ -1811,7 +1849,7 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
         <circle cx="150" cy="150" r="100" fill="#1a1e24" stroke="#ffffff0a"/>
       </svg>
       <div ref={rotor} className="precision-rotor"><div className="precision-needle"/></div>
-      <div className="precision-center"><span>{spinning?"АПГРЕЙД":"ШАНС УСПЕХА"}</span><strong>{target||displayChance!==null?chanceLabel:"—"}<small>{target||displayChance!==null?"%":""}</small></strong><p>{settled?settled==="success"?"Готово":"Не в этот раз":spinning?"Улучшение подарка":sourceGift&&target?`×${(target.price_stars/sourceGift.price_stars).toFixed(2)}`:"Выберите подарки"}</p></div>
+      <div className="precision-center"><span>{spinning?"АПГРЕЙД":"ШАНС УСПЕХА"}</span><strong>{(target&&rules)||displayChance!==null?chanceLabel:"—"}<small>{(target&&rules)||displayChance!==null?"%":""}</small></strong><p>{settled?settled==="success"?"Готово":"Не в этот раз":spinning?"Улучшение подарка":sourceGift&&target?`×${(target.price_stars/sourceGift.price_stars).toFixed(2)}`:"Выберите подарки"}</p></div>
     </div>
     <div className="upgrade-legend"><span><i/>Успех</span><span><i/>Неудача</span></div>
     <div className="upgrade-picks">
@@ -1826,7 +1864,7 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
       </button>
     </div>
     <div className="upgrade-quick"><span>Быстрый выбор цели</span><div>{[2,3,4,10].map(x=><button key={x} disabled={spinning||!sourceGift||!targets.some(g=>g.price_stars>=sourceGift.price_stars*x)} onClick={()=>quickTarget(x)}>x{x}</button>)}</div></div>
-    <Button disabled={spinning||!sourceGift||!target} onClick={run}>{spinning?"Идёт апгрейд…":"Улучшить подарок"}</Button>
+    <Button disabled={!rules||spinning||!sourceGift||!target} onClick={run}>{spinning?"Идёт апгрейд…":"Улучшить подарок"}</Button>
     {!inventory.length&&<div className="empty-state"><Gift size={28}/><b>Инвентарь пуст</b><span>Сначала открой кейс или получи подарок в магазине</span></div>}
     <AnimatePresence>
       {picker && <Modal onClose={()=>setPicker(null)}>
@@ -2030,6 +2068,8 @@ function CrashScreen({balance,setBalance,token,onToast}:{balance:number;setBalan
 }
 function MinesScreen({balance,setBalance,token,onToast}:{balance:number;setBalance:React.Dispatch<React.SetStateAction<number>>;token:string;onToast:(s:string)=>void}) {
   const lock=useRef(false);
+  const rules=useGameRules();
+  const minMines=rules?.min_mines??4;
   const [busy,setBusy]=useState(false);
   const startRequest=()=>{if(lock.current)return false;lock.current=true;setBusy(true);return true;};
   const endRequest=()=>{lock.current=false;setBusy(false);};
@@ -2055,6 +2095,7 @@ function MinesScreen({balance,setBalance,token,onToast}:{balance:number;setBalan
   const safe=opened.length;
   const start=async()=>{
     if(!token){onToast("Открой бота заново в Telegram");return;}
+    if(!rules){onToast("Правила пока недоступны");return;}
     if(bet<25||bet>balance){onToast("Ставка минимум 25 ⭐ и не больше баланса");return;}
     if(!startRequest())return;
     try{
@@ -2102,15 +2143,16 @@ function MinesScreen({balance,setBalance,token,onToast}:{balance:number;setBalan
       </motion.button>)}
     </div>
     <div className="bet-panel">
-      <div className="control-row"><b>Поле</b><div className="segmented">{[3,5,7].map(x=><button className={size===x?"active":""} onClick={()=>{if(!started&&!busy){setSize(x);setMineCount(Math.max(4,Math.min(mineCount,x*x-1)));}}} key={x}>{x}×{x}</button>)}</div></div>
+      <div className="control-row"><b>Поле</b><div className="segmented">{[3,5,7].map(x=><button className={size===x?"active":""} onClick={()=>{if(!started&&!busy){setSize(x);setMineCount(Math.max(minMines,Math.min(mineCount,x*x-1)));}}} key={x}>{x}×{x}</button>)}</div></div>
       <div className="control-row"><b>Количество мин</b><strong>{mineCount}</strong></div>
-      <input className="range" type="range" min="4" max={size*size-1} value={mineCount} disabled={started||busy} onChange={e=>setMineCount(Number(e.target.value))}/>
+      <input className="range" type="range" min={minMines} max={size*size-1} value={mineCount} disabled={started||busy} onChange={e=>setMineCount(Number(e.target.value))}/>
       <div className="control-row"><label>Ставка</label><strong>{bet} ⭐</strong></div>
       <input className="amount-input" type="number" min="25" value={bet} disabled={started||busy} onChange={e=>setBet(Number(e.target.value))}/>
+      <div className="control-row"><span>Шанс безопасной клетки</span><strong>{(100*(size*size-mineCount-(started?opened.length:0))/Math.max(1,size*size-(started?opened.length:0))).toFixed(2)}%</strong></div>
       <div className="mines-stats"><span>Безопасно: <b>{safe}</b></span><span>Множитель: <b>x{multiplier}</b></span></div>
-      {!started?<Button disabled={busy} onClick={lost?reset:start}>{lost?"Новая игра":"Начать игру"}</Button>:<Button onClick={cashout} disabled={busy||!opened.length}>Забрать {fmt(bet*multiplier)} ⭐</Button>}
+      {!started?<Button disabled={busy||!rules} onClick={lost?reset:start}>{lost?"Новая игра":"Начать игру"}</Button>:<Button onClick={cashout} disabled={busy||!opened.length}>Забрать {fmt(bet*multiplier)} ⭐</Button>}
     </div>
-    <div className="info-note">Минимум 4 мины. Чем больше мин и открытых безопасных клеток, тем выше множитель. Результат проверяется сервером.</div>
+    <div className="info-note">Минимум {minMines} мины. Чем больше мин и открытых безопасных клеток, тем выше множитель. Результат проверяется сервером.</div>
   </div>;
 }
 

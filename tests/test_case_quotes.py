@@ -1,4 +1,5 @@
 import json
+import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -9,7 +10,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from backend import main, case_odds, case_quotes
+from backend import main, case_odds, case_quotes, game_odds
 
 
 class CaseQuoteTests(TestCase):
@@ -52,7 +53,8 @@ class CaseQuoteTests(TestCase):
         with main.connect() as con:
             for row in con.execute('SELECT id FROM cases WHERE is_active=1'):
                 case,outcomes=case_quotes.catalog_case(con,row['id'])
-                for tier,p in zip(case_odds.LuckTier,[Fraction(1,10),Fraction(18,100),Fraction(35,100)]):
+                for tier in case_odds.LuckTier:
+                    p=game_odds.CASE_WIN_PROBABILITY
                     weights=case_odds.effective_weights(row['id'],tier,case['price_stars'],outcomes)
                     self.assertEqual(sum(o.weight for o in weights),1)
                     self.assertEqual(sum(o.weight for o in weights if o.payout>case['price_stars']),p)
@@ -68,7 +70,8 @@ class CaseQuoteTests(TestCase):
             cases=[case_quotes.catalog_case(con,r['id']) for r in con.execute('SELECT id FROM cases WHERE is_active=1')]
         for case,outcomes in cases:
             rates=[]
-            for tier,p in zip(case_odds.LuckTier,(.10,.18,.35)):
+            for tier in case_odds.LuckTier:
+                p=float(game_odds.CASE_WIN_PROBABILITY)
                 weights=case_odds.effective_weights(case['id'],tier,case['price_stars'],outcomes)
                 compiled=case_odds.compile_draw(weights)
                 counts=Counter(case_odds.draw(weights,compiled)[0].outcome_id for _ in range(100000))
@@ -77,38 +80,38 @@ class CaseQuoteTests(TestCase):
                 rate=sum(counts[o.outcome_id] for o in weights if o.payout>case['price_stars'])/100000
                 self.assertLessEqual(abs(rate-p),.005,(case['id'],tier,rate))
                 rates.append(rate)
-            self.assertGreater(rates[2]-rates[0],.20)
-            # Pearson chi-square, df=2; p<0.01 iff chi-square >9.21034.
-            pooled=sum(rates)/3
-            chi2=sum(100000*(r-pooled)**2/(pooled*(1-pooled)) for r in rates)
-            self.assertGreater(chi2,9.21034)
+            self.assertLess(max(rates)-min(rates),.012)
 
     def test_uniform_multiplier_would_fail(self):
         outcomes=(case_odds.Outcome('loss',90,1),case_odds.Outcome('win',10,20))
         normal=case_odds.effective_weights('test',case_odds.LuckTier.normal,10,outcomes)
         super_=case_odds.effective_weights('test',case_odds.LuckTier.super,10,outcomes)
-        self.assertEqual(normal[1].weight,Fraction(1,10))
-        self.assertEqual(super_[1].weight,Fraction(35,100))
-        self.assertNotEqual(super_[1].weight,normal[1].weight*5/sum(o.weight*5 for o in normal))
+        self.assertEqual(normal[1].weight,Fraction(15,100))
+        self.assertEqual(super_,normal)
+        self.assertNotEqual(normal[1].weight,Fraction(1,10))
 
-    def test_quote_survives_tier_patch_and_only_one_debit(self):
+    def test_legacy_quote_survives_update_and_only_one_debit(self):
         q=self.quote();before=self.balance()
-        r=self.client.patch('/api/admin/users/101/luck',json={'tier':'super'},headers=self.admin)
-        self.assertEqual(r.status_code,200,r.text)
-        self.assertIn(q['quote_id'],[x['quote_id'] for x in r.json()['active_quotes']])
-        q2=self.quote();self.assertEqual(q2['win_chance_pct'],'35.00');self.assertNotEqual(q['weights_signature'],q2['weights_signature'])
+        # Construct an already-issued V16 quote, preserving its original distribution.
+        with main.connect() as con:
+            case,outcomes=case_quotes.catalog_case(con,'oblachny')
+            good=sum(o.base_weight for o in outcomes if o.payout>case['price_stars'])
+            bad=sum(o.base_weight for o in outcomes if o.payout<=case['price_stars'])
+            old=tuple(case_odds.WeightedOutcome(o.outcome_id,Fraction(35,100)*Fraction(o.base_weight,good) if o.payout>case['price_stars'] else Fraction(65,100)*Fraction(o.base_weight,bad),o.payout) for o in outcomes)
+            con.execute('UPDATE case_quotes SET tier=?,weights_json=?,weights_signature=? WHERE quote_id=?',('super',json.dumps(case_odds.serialize_weights(old)),case_odds.signature(old),q['quote_id']))
+            con.execute("UPDATE users SET luck_tier='super' WHERE tg_id=101")
+        q2=self.quote();self.assertEqual(q2['win_chance_pct'],'15.00');self.assertEqual(q2['tier'],'normal')
         r=self.client.post('/api/cases/oblachny/open',json={'quote_id':q['quote_id']},headers=self.user)
         self.assertEqual(r.status_code,200,r.text);result=r.json()
-        self.assertEqual(result['tier'],'normal');self.assertEqual(result['weights_signature'],q['weights_signature'])
-        self.assertEqual(result['chance_pct'],next(i['chance_pct'] for i in q['items'] if i['outcome_id']==result['outcome']))
+        self.assertEqual(result['tier'],'super');self.assertEqual(result['weights_signature'],case_odds.signature(old))
+        self.assertEqual(result['chance_pct'],case_odds.percent_labels(old)[result['outcome']])
         self.assertEqual(result['new_balance'],before-q['price']+result['star_reward'])
         after=self.balance()
         r=self.client.post('/api/cases/oblachny/open',json={'quote_id':q['quote_id']},headers=self.user)
         self.assertEqual(r.status_code,409);self.assertEqual(after,self.balance())
         with main.connect() as con:
             log=con.execute('SELECT * FROM case_draws WHERE quote_id=?',(q['quote_id'],)).fetchone()
-            self.assertEqual(log['p'],'10.00');self.assertEqual(log['weights_signature'],q['weights_signature'])
-            self.assertEqual(con.execute('SELECT count(*) FROM luck_changes WHERE user_id=101 AND new_tier=\'super\'').fetchone()[0]>=1,True)
+            self.assertEqual(log['p'],'35.00')
 
     def test_batch_and_concurrent_replay(self):
         q=self.quote(count=3);before=self.balance()
@@ -136,8 +139,8 @@ class CaseQuoteTests(TestCase):
         self.assertEqual([x['tg_id'] for x in r.json()],[101,102])
         self.assertEqual([x['tg_id'] for x in self.client.get('/api/admin/users/resolve?q=103',headers=self.admin).json()],[103])
         self.assertEqual(self.client.get('/api/admin/users/resolve?q=dup',headers=self.admin).json(),[])
-        self.assertEqual(self.client.patch('/api/admin/users/101/luck',json={'tier':'super'},headers=self.user).status_code,403)
-        self.assertEqual(self.client.patch('/api/admin/users/101/luck',json={'tier':'invalid'},headers=self.admin).status_code,422)
+        self.assertIn(self.client.patch('/api/admin/users/101/luck',json={'tier':'super'},headers=self.user).status_code,(404,405))
+        self.assertIn(self.client.patch('/api/admin/users/101/luck',json={'tier':'super'},headers=self.admin).status_code,(404,405))
         self.assertEqual(self.client.get('/api/admin/users/resolve?q=101',headers=self.user).status_code,403)
 
     def test_simulation_uses_draw_without_debit(self):

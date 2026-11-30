@@ -13,6 +13,7 @@ import json
 from time import monotonic
 from collections import OrderedDict
 from threading import RLock
+from backend.game_odds import CASE_WIN_PROBABILITY
 
 
 class LuckTier(str, Enum):
@@ -21,8 +22,7 @@ class LuckTier(str, Enum):
     super = 'super'
 
 
-# The only tier configuration. Normal uses the unmodified catalog distribution.
-TARGETS = {LuckTier.normal: None, LuckTier.boosted: Fraction(18, 100), LuckTier.super: Fraction(35, 100)}
+# Legacy tiers remain readable for historical quotes. All NEW odds are identical.
 TIER_LABELS = {LuckTier.normal: 'Обычный', LuckTier.boosted: 'Партнёрский · улучшенный', LuckTier.super: 'Партнёрский · супер'}
 QUOTE_TTL = 120
 
@@ -52,8 +52,8 @@ def invalidate_weights():
 
 def effective_weights(case_id: str, tier: LuckTier, price: int, outcomes: tuple[Outcome, ...]) -> tuple[WeightedOutcome, ...]:
     """The case's payout > price defines a favorable outcome. Cache immutable catalog snapshots, never stale user tiers."""
-    tier = LuckTier(tier)
-    key = (case_id, tier, price, outcomes)
+    LuckTier(tier)  # validate legacy input; never use it to select odds
+    key = (case_id, price, outcomes)
     with _lock:
         hit = _cache.get(key)
         if hit and monotonic() - hit[0] < 60:
@@ -65,10 +65,9 @@ def effective_weights(case_id: str, tier: LuckTier, price: int, outcomes: tuple[
     total = sum(o.base_weight for o in outcomes)
     favorable = sum(o.base_weight for o in outcomes if o.payout > price)
     base_p = Fraction(favorable, total)
-    boosted, super_p = TARGETS[LuckTier.boosted], TARGETS[LuckTier.super]
-    if not 0 < base_p < boosted < super_p < 1:
-        raise ValueError(f'Invalid tier probabilities for {case_id}: {base_p}, {boosted}, {super_p}')
-    p = base_p if TARGETS[tier] is None else TARGETS[tier]
+    if not 0 < base_p < 1 or not 0 < CASE_WIN_PROBABILITY < 1:
+        raise ValueError(f'Invalid probability groups for {case_id}')
+    p = CASE_WIN_PROBABILITY
     result = tuple(WeightedOutcome(o.outcome_id,
         p * Fraction(o.base_weight, favorable) if o.payout > price else
         (1 - p) * Fraction(o.base_weight, total - favorable), o.payout) for o in outcomes)
