@@ -3,7 +3,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl
 from datetime import datetime, timezone, timedelta
 from contextlib import contextmanager
-from typing import Optional, Annotated
+from typing import Optional
 
 import jwt
 import httpx
@@ -13,9 +13,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 from backend.gram_deposits import GramDeposits, deposit_env
-from backend import case_quotes as cq
-from backend.game_odds import upgrade_chance_bp, SLOTS_WIN_BP, MIN_MINES, UPGRADE_MIN_STARS, UPGRADE_MAX_STARS, public_rules
-from backend.case_odds import LuckTier, TIER_LABELS, effective_weights, deserialize_weights, signature, disclosure, draw, compile_draw, simulate, invalidate_weights
 
 BASE = Path(__file__).resolve().parent
 PROJECT = BASE.parent
@@ -36,7 +33,7 @@ ADMIN_IDS = {x.strip() for x in os.getenv("ADMIN_TG_IDS", "").split(",") if x.st
 GIFTS_FILE = BASE / "catalog" / "gifts.json"
 CASES_FILE = BASE / "catalog" / "cases.json"
 
-APP_BUILD = "20261130-deploy-20.2"
+APP_BUILD = "20261130-deploy-15"
 
 app = FastAPI(title="CloudeGift API", version="0.1.0")
 app.add_middleware(
@@ -57,8 +54,6 @@ async def frontend_cache_control(request: Request, call_next):
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
         response.headers["X-App-Build"] = APP_BUILD
-    if (path.startswith("/api/cases/") and path.endswith("/quote")) or path in ("/api/admin/users/resolve", "/api/game-odds"):
-        response.headers["Cache-Control"] = "no-store, private"
     return response
 
 
@@ -191,7 +186,6 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_transactions_user ON transactions(tg_id,created_at);
         """)
         con.execute("BEGIN IMMEDIATE")
-        cq.migrate(con)
         withdrawal_columns={row["name"] for row in con.execute("PRAGMA table_info(withdrawal_requests)").fetchall()}
         if "inventory_ids_json" not in withdrawal_columns:
             con.execute("ALTER TABLE withdrawal_requests ADD COLUMN inventory_ids_json TEXT NOT NULL DEFAULT '[]'")
@@ -222,7 +216,6 @@ def init_db():
             for item in c["items"]:
                 con.execute("INSERT INTO case_items(case_id,gift_id,weight_bp) VALUES(?,?,?)",
                             (c["id"],item["gift_id"],item["weight_bp"]))
-        cq.validate_catalog(con)
         con.execute("DELETE FROM promos WHERE code='CLOUDYSTART'")
 
 gram_deposits = GramDeposits(connect, GRAM_WALLET_ADDRESS)
@@ -305,28 +298,17 @@ def telegram_api(method: str, payload: dict):
 
 def get_free_case_subscription(tg_id: int):
     if not FREE_CASE_CHANNEL or not BOT_TOKEN:
-        return {"configured": False, "subscribed": False, "available": False}
+        return {"configured": False, "subscribed": False}
     try:
         member = telegram_api("getChatMember", {"chat_id": FREE_CASE_CHANNEL, "user_id": tg_id})
-        if not isinstance(member, dict) or "status" not in member:
-            return {"configured": True, "subscribed": False, "available": False}
         status = member.get("status")
         subscribed = status in ("creator", "administrator", "member") or (
             status == "restricted" and bool(member.get("is_member"))
         )
-        return {"configured": True, "subscribed": subscribed, "available": True}
+        return {"configured": True, "subscribed": subscribed}
     except HTTPException:
-        # Fail closed, without exposing Telegram credentials or network errors.
-        return {"configured": True, "subscribed": False, "available": False}
-
-
-def require_game_subscription(tg_id: int):
-    """New gameplay only; never block withdrawals, refunds or active-round settlement."""
-    channel = get_free_case_subscription(tg_id)
-    if not channel["configured"] or not channel.get("available", True):
-        raise HTTPException(503, "Подписка: не удалось проверить канал. Попробуйте позже.")
-    if not channel["subscribed"]:
-        raise HTTPException(403, "Подписка: сначала подпишитесь на канал и подтвердите подписку.")
+        # A missing admin permission, wrong channel ID or unavailable user is never treated as success.
+        return {"configured": True, "subscribed": False}
 
 
 def get_free_case_task_state(tg_id: int):
@@ -338,7 +320,6 @@ def get_free_case_task_state(tg_id: int):
         "share_complete": True,
         "channel_configured": channel["configured"],
         "subscribed": channel["subscribed"],
-        "channel_available": channel.get("available", True),
         "channel_url": FREE_CASE_CHANNEL_URL,
         "tasks_complete": channel["configured"] and channel["subscribed"],
     }
@@ -371,19 +352,8 @@ class AuthBody(BaseModel):
 class AmountBody(BaseModel):
     amount: int = Field(ge=1, le=1000000)
 
-class CaseOpenBody(BaseModel):
-    quote_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-
-class CaseOpenBatchBody(CaseOpenBody):
+class CaseOpenBatchBody(BaseModel):
     count: int = Field(default=1, ge=1, le=5)
-
-class InventoryBatchSaleBody(BaseModel):
-    inventory_ids: list[Annotated[int, Field(gt=0, le=9007199254740991, strict=True)]] = Field(min_length=1, max_length=5)
-    expected_total: int = Field(gt=0, le=9007199254740991, strict=True)
-
-
-class CaseSimulationBody(BaseModel):
-    case_id: str = Field(min_length=1, max_length=80)
 
 class AdminBalanceBody(BaseModel):
     amount: int = Field(ge=-10000000, le=10000000)
@@ -405,11 +375,8 @@ class PromoBody(BaseModel):
     code: str
 
 class UpgradeBody(BaseModel):
-    inventory_id: Optional[int] = Field(default=None, gt=0, strict=True)
-    stars: Optional[int] = Field(default=None, ge=UPGRADE_MIN_STARS, le=UPGRADE_MAX_STARS, strict=True)
-    request_id: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    inventory_id: int
     target_gift_id: str
-    expected_chance_bp: int = Field(ge=0, le=7500, strict=True)
 
 class WithdrawalBody(BaseModel):
     asset_type: str
@@ -475,7 +442,7 @@ def me(user=Depends(current_user)):
 
 # Gross recorded Star spending: purchases and stakes, not cash withdrawals,
 # deposits, reward credits, administrative adjustments or failed transactions.
-LEADER_SPEND_TYPES = ("case_open", "shop_buy", "slots_spin", "mines_bet", "crash_bet", "upgrade_bet")
+LEADER_SPEND_TYPES = ("case_open", "shop_buy", "slots_spin", "mines_bet", "crash_bet")
 
 
 @app.get("/api/leaders")
@@ -559,7 +526,7 @@ def profile_rating(con, tg_id: int, spent_stars: Optional[int] = None) -> dict:
 
 
 # Read-only statistics. No migrations, credits, balance adjustments or new tables.
-BET_TYPES = ("slots_spin", "mines_bet", "crash_bet", "upgrade_bet")
+BET_TYPES = ("slots_spin", "mines_bet", "crash_bet")
 
 
 def recorded_player_stats(con, tg_id: int):
@@ -584,9 +551,8 @@ def recorded_player_stats(con, tg_id: int):
     crash = con.execute("""SELECT COUNT(*) AS n,
         COALESCE(SUM(CASE WHEN status='cashed' AND payout>0 THEN 1 ELSE 0 END),0) AS wins
         FROM crash_bets WHERE tg_id=? AND status IN ('lost','cashed')""", (tg_id,)).fetchone()
-    upgrades = [json.loads(row["note"])["result"] for row in con.execute("SELECT note FROM transactions WHERE tg_id=? AND type='upgrade_bet' AND amount<0 AND currency='XTR' AND status='completed'",(tg_id,))]
-    finished = sum(row["n"] for row in (slots,mines,crash)) + len(upgrades)
-    wins = sum(row["wins"] for row in (slots,mines,crash)) + sum(bool(row["success"]) for row in upgrades)
+    finished = sum(row["n"] for row in (slots,mines,crash))
+    wins = sum(row["wins"] for row in (slots,mines,crash))
     return {**dict(totals), "settled_bets": finished, "winning_bets": wins,
             "winrate": round(wins*100/finished,2) if finished else None}
 
@@ -635,6 +601,41 @@ def next_case_open_number(con, tg_id: int, case_id: str) -> int:
     return opening_number
 
 
+def select_case_prize(con, items, case_price: int, opening_number: int):
+    """Select a normal prize, or a premium NFT on every 20th opening for this case."""
+    gift_rows = con.execute("SELECT id,price_stars FROM gifts").fetchall()
+    gift_prices = {row["id"]: int(row["price_stars"]) for row in gift_rows}
+    premium = []
+    common = []
+    for item in items:
+        gift_id = item["gift_id"]
+        if gift_id.startswith("stars-"):
+            # Only the small 100/300-Star returns are available on regular openings.
+            if gift_id in ("stars-100", "stars-300"):
+                common.append(item)
+            continue
+        if gift_prices.get(gift_id, 0) >= case_price:
+            premium.append(item)
+        else:
+            common.append(item)
+
+    guaranteed = opening_number % 20 == 0
+    pool = premium if guaranteed else common
+    if not pool:
+        raise HTTPException(500, "Для кейса не настроен пул обычных или редких призов")
+    total_weight = sum(max(0, int(item["weight_bp"])) for item in pool)
+    if total_weight <= 0:
+        raise HTTPException(500, "Вес призов кейса настроен неверно")
+    roll = secrets.randbelow(total_weight)
+    cumulative = 0
+    selected = pool[-1]["gift_id"]
+    for item in pool:
+        cumulative += max(0, int(item["weight_bp"]))
+        if roll < cumulative:
+            selected = item["gift_id"]
+            break
+    return selected, roll, guaranteed
+
 @app.get("/api/cases")
 def get_cases():
     with connect() as con:
@@ -645,73 +646,86 @@ def get_cases():
             result.append({**dict(c),"items":[dict(x) for x in items]})
     return result
 
-@app.get("/api/cases/{case_id}/quote")
-def case_quote(case_id: str, count: int = 1, user=Depends(current_user)):
-    if not 1 <= count <= 5:
-        raise HTTPException(422, "Выберите от 1 до 5 кейсов")
-    with connect() as con:
-        con.execute("BEGIN IMMEDIATE")
-        return cq.issue_quote(con, user["tg_id"], case_id, count)
-
-
-def open_quoted_cases(tg_id: int, case_id: str, quote_id: str, count: int):
-    require_game_subscription(tg_id)
-    # Quote ownership, debit, RNG, rewards and consumption are one transaction.
-    # A second concurrent request cannot consume the same quote.
-    with connect() as con:
-        con.execute("BEGIN IMMEDIATE")
-        current = cq.account(con, tg_id)
-        q = cq.get_quote(con, tg_id, case_id, quote_id, count)
-        case, catalog = cq.catalog_case(con, case_id)
-        weights = deserialize_weights(json.loads(q["weights_json"]))
-        sig = signature(weights)
-        if sig != q["weights_signature"]:
-            raise HTTPException(500, "Квота повреждена")
-        if case["price_stars"] != q["price"] or {o.outcome_id:o.payout for o in catalog} != {o.outcome_id:o.payout for o in weights}:
-            raise HTTPException(409, "Стоимость кейса или подарков изменилась. Обновите шансы.")
-        total_cost = q["price"] * count
-        if current["balance"] < total_cost:
-            raise HTTPException(400, "Недостаточно звёзд")
-        d = disclosure(weights, q["price"])
-        labels = {item["outcome_id"]:item["chance_pct"] for item in d["items"]}
-        p = d["win_chance_pct"]
-        compiled = compile_draw(weights)
-        con.execute("UPDATE case_quotes SET consumed_at=? WHERE quote_id=? AND consumed_at IS NULL", (now(),quote_id))
-        con.execute("UPDATE users SET balance=balance-? WHERE tg_id=?", (total_cost,tg_id))
-        results=[]
-        for index in range(count):
-            selected, roll = draw(weights, compiled)
-            gift_id = selected.outcome_id
-            gift = con.execute("SELECT * FROM gifts WHERE id=?", (gift_id,)).fetchone()
-            inventory_id = None
-            stars = selected.payout if gift_id.startswith("stars-") else 0
-            opening_number = next_case_open_number(con, tg_id, case_id)
-            if stars:
-                con.execute("UPDATE users SET balance=balance+? WHERE tg_id=?",(stars,tg_id))
-                con.execute("INSERT INTO transactions(tg_id,type,amount,currency,status,reference,note,created_at) VALUES(?,?,?,?,?,?,?,?)",
-                    (tg_id,"case_reward",stars,"XTR","completed",case_id,gift_id,now()))
-            else:
-                inventory_id = con.execute("INSERT INTO inventory(tg_id,gift_id,acquired_at) VALUES(?,?,?)",(tg_id,gift_id,now())).lastrowid
-            transaction_id = con.execute("INSERT INTO transactions(tg_id,type,amount,currency,status,reference,note,created_at) VALUES(?,?,?,?,?,?,?,?)",
-                (tg_id,"case_open",-q["price"],"XTR","completed",case_id,gift_id,now())).lastrowid
-            con.execute("""INSERT INTO case_draws(quote_id,draw_index,transaction_id,tg_id,case_id,tier,p,favorable,outcome_id,chance_pct,payout,weights_signature,roll,created_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(quote_id,index,transaction_id,tg_id,case_id,q["tier"],p,int(selected.payout>q["price"]),gift_id,labels[gift_id],selected.payout,sig,str(roll),now()))
-            log_action(con,tg_id,tg_id,"case_open",json.dumps({"case_id":case_id,"outcome":gift_id,"quote_id":quote_id,"tier":q["tier"],"signature":sig,"opening":opening_number}))
-            results.append({"outcome":gift_id,"gift_id":gift_id,"gift":dict(gift),"star_reward":stars,"inventory_id":inventory_id,
-                            "chance_pct":labels[gift_id],"tier":q["tier"],"payout":selected.payout,"roll":str(roll),"opening_number":opening_number,"weights_signature":sig})
-        balance = con.execute("SELECT balance FROM users WHERE tg_id=?",(tg_id,)).fetchone()[0]
-    return {"results":results,"balance":balance,"new_balance":balance,"count":count,"quote_id":quote_id,"tier":q["tier"],"weights_signature":sig}
-
-
 @app.post("/api/cases/{case_id}/open")
-def open_case(case_id: str, body: CaseOpenBody, user=Depends(current_user)):
-    result = open_quoted_cases(user["tg_id"],case_id,body.quote_id,1)
-    return {**result["results"][0],"balance":result["balance"],"new_balance":result["balance"],"quote_id":body.quote_id}
+def open_case(case_id: str, user=Depends(current_user)):
+    with connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        case=con.execute("SELECT * FROM cases WHERE id=? AND is_active=1",(case_id,)).fetchone()
+        if not case: raise HTTPException(404,"Кейс не найден")
+        items=con.execute("SELECT gift_id,weight_bp FROM case_items WHERE case_id=?",(case_id,)).fetchall()
+        if not items or sum(x["weight_bp"] for x in items)!=10000:
+            raise HTTPException(500,"Вероятности кейса настроены неверно")
+        current=con.execute("SELECT balance FROM users WHERE tg_id=?",(user["tg_id"],)).fetchone()["balance"]
+        if current<case["price_stars"]: raise HTTPException(400,"Недостаточно звёзд")
+        opening_number=next_case_open_number(con,user["tg_id"],case_id)
+        selected,roll,guaranteed=select_case_prize(con,items,int(case["price_stars"]),opening_number)
+        is_star_reward=selected.startswith("stars-")
+        star_reward=int(selected.split("-",1)[1]) if is_star_reward else 0
+        if is_star_reward:
+            con.execute("UPDATE users SET balance=balance-?+? WHERE tg_id=?",
+                        (case["price_stars"],star_reward,user["tg_id"]))
+            inventory_id=None
+            con.execute("INSERT INTO transactions(tg_id,type,amount,currency,status,reference,note,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                        (user["tg_id"],"case_reward",star_reward,"XTR","completed",case_id,selected,now()))
+        else:
+            con.execute("UPDATE users SET balance=balance-? WHERE tg_id=?",(case["price_stars"],user["tg_id"]))
+            cur=con.execute("INSERT INTO inventory(tg_id,gift_id,acquired_at) VALUES(?,?,?)",(user["tg_id"],selected,now()))
+            inventory_id=cur.lastrowid
+        con.execute("INSERT INTO transactions(tg_id,type,amount,currency,status,reference,note,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                    (user["tg_id"],"case_open",-case["price_stars"],"XTR","completed",case_id,selected,now()))
+        log_action(con,user["tg_id"],user["tg_id"],"case_open",
+                   f"{case_id}:{selected};roll={roll};opening={opening_number};guaranteed={int(guaranteed)}")
+        new_balance=con.execute("SELECT balance FROM users WHERE tg_id=?",(user["tg_id"],)).fetchone()["balance"]
+        gift=con.execute("SELECT * FROM gifts WHERE id=?",(selected,)).fetchone()
+    return {"gift_id":selected,"gift":dict(gift),"star_reward":star_reward,
+            "balance":new_balance,"roll":roll,"inventory_id":inventory_id,
+            "opening_number":opening_number,"rare_guaranteed":guaranteed,
+            "opens_until_guarantee":20-(opening_number%20)}
 
 
 @app.post("/api/cases/{case_id}/open-batch")
 def open_case_batch(case_id: str, body: CaseOpenBatchBody, user=Depends(current_user)):
-    return open_quoted_cases(user["tg_id"],case_id,body.quote_id,body.count)
+    """Атомарно открывает от 1 до 5 одинаковых кейсов и возвращает каждый результат."""
+    results=[]
+    with connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        case=con.execute("SELECT * FROM cases WHERE id=? AND is_active=1",(case_id,)).fetchone()
+        if not case:
+            raise HTTPException(404,"Кейс не найден")
+        items=con.execute("SELECT gift_id,weight_bp FROM case_items WHERE case_id=?",(case_id,)).fetchall()
+        if not items or sum(x["weight_bp"] for x in items)!=10000:
+            raise HTTPException(500,"Вероятности кейса настроены неверно")
+        current=con.execute("SELECT balance FROM users WHERE tg_id=?",(user["tg_id"],)).fetchone()["balance"]
+        total_cost=int(case["price_stars"])*body.count
+        if current<total_cost:
+            raise HTTPException(400,"Недостаточно звёзд для выбранного количества кейсов")
+        new_balance=current
+        for index in range(body.count):
+            opening_number=next_case_open_number(con,user["tg_id"],case_id)
+            selected,roll,guaranteed=select_case_prize(con,items,int(case["price_stars"]),opening_number)
+            is_star_reward=selected.startswith("stars-")
+            star_reward=int(selected.split("-",1)[1]) if is_star_reward else 0
+            new_balance-=int(case["price_stars"])
+            inventory_id=None
+            if is_star_reward:
+                new_balance+=star_reward
+                con.execute("INSERT INTO transactions(tg_id,type,amount,currency,status,reference,note,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                            (user["tg_id"],"case_reward",star_reward,"XTR","completed",case_id,selected,now()))
+            else:
+                cur=con.execute("INSERT INTO inventory(tg_id,gift_id,acquired_at) VALUES(?,?,?)",
+                                (user["tg_id"],selected,now()))
+                inventory_id=cur.lastrowid
+            con.execute("INSERT INTO transactions(tg_id,type,amount,currency,status,reference,note,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                        (user["tg_id"],"case_open",-int(case["price_stars"]),"XTR","completed",case_id,selected,now()))
+            log_action(con,user["tg_id"],user["tg_id"],"case_open",
+                       f"{case_id}:{selected};batch={index+1}/{body.count};roll={roll};opening={opening_number};guaranteed={int(guaranteed)}")
+            gift=con.execute("SELECT * FROM gifts WHERE id=?",(selected,)).fetchone()
+            results.append({"gift_id":selected,"gift":dict(gift) if gift else None,
+                            "star_reward":star_reward,"inventory_id":inventory_id,"roll":roll,
+                            "opening_number":opening_number,"rare_guaranteed":guaranteed,
+                            "opens_until_guarantee":20-(opening_number%20)})
+        con.execute("UPDATE users SET balance=? WHERE tg_id=?",(new_balance,user["tg_id"]))
+    return {"results":results,"balance":new_balance,"count":body.count}
 
 
 @app.get("/api/free-case")
@@ -815,7 +829,11 @@ def complete_free_case_share(body: FreeCaseShareConfirmBody, user=Depends(curren
 
 @app.post("/api/free-case/open")
 def open_free_case(user=Depends(current_user)):
-    require_game_subscription(user["tg_id"])
+    tasks = get_free_case_task_state(user["tg_id"])
+    if not tasks["channel_configured"]:
+        raise HTTPException(503, "Канал бесплатного кейса ещё не настроен")
+    if not tasks["subscribed"]:
+        raise HTTPException(403, "Сначала выполни условия бесплатного кейса")
 
     with connect() as con:
         con.execute("BEGIN IMMEDIATE")
@@ -911,91 +929,28 @@ def buy_gift(gift_id: str, user=Depends(current_user)):
         log_action(con,user["tg_id"],user["tg_id"],"shop_buy",gift_id)
     return {"ok":True,"balance":new_balance,"gift_id":gift_id,"inventory_id":inventory_id}
 
-@app.get("/api/game-odds")
-def game_odds():
-    return public_rules()
-
 @app.post("/api/upgrades")
 def upgrade(body: UpgradeBody, user=Depends(current_user)):
-    require_game_subscription(user["tg_id"])
-    star_mode = body.stars is not None
-    if star_mode == (body.inventory_id is not None):
-        raise HTTPException(422,"Выберите ровно один источник ставки: подарок или звёзды")
-    if star_mode and not body.request_id:
-        raise HTTPException(422,"Для ставки звёздами необходим ID запроса")
-    tg_id = user["tg_id"]
     with connect() as con:
         con.execute("BEGIN IMMEDIATE")
-        account = cq.account(con, tg_id)
-        # A retry with the same identifier must not debit Stars twice.
-        if star_mode:
-            request_data = {"stars":body.stars,"target_gift_id":body.target_gift_id,"expected_chance_bp":body.expected_chance_bp}
-            prior = con.execute("SELECT note FROM transactions WHERE tg_id=? AND type='upgrade_bet' AND reference=? AND status='completed'",(tg_id,body.request_id)).fetchone()
-            if prior:
-                saved=json.loads(prior["note"])
-                if saved["request"] != request_data:
-                    raise HTTPException(409,"ID запроса уже использован для другой ставки")
-                return {**saved["result"],"balance":account["balance"],"replayed":True}
-        source = None if star_mode else con.execute("""SELECT i.*,g.price_stars FROM inventory i JOIN gifts g ON g.id=i.gift_id
-          WHERE i.id=? AND i.tg_id=? AND i.status='owned' AND i.gift_id NOT LIKE 'stars-%'""",(body.inventory_id,tg_id)).fetchone()
-        target=con.execute("SELECT * FROM gifts WHERE id=? AND COALESCE(image_status,'')!='star' AND id NOT LIKE 'stars-%'",(body.target_gift_id,)).fetchone()
-        if (not star_mode and not source) or not target:
-            raise HTTPException(404,"Предмет не найден")
-        stake = body.stars if star_mode else source["price_stars"]
-        price = target["price_stars"]
+        source=con.execute("""SELECT i.*,g.price_stars FROM inventory i JOIN gifts g ON g.id=i.gift_id
+          WHERE i.id=? AND i.tg_id=? AND i.status='owned'""",(body.inventory_id,user["tg_id"])).fetchone()
+        target=con.execute("SELECT * FROM gifts WHERE id=?",(body.target_gift_id,)).fetchone()
+        if not source or not target: raise HTTPException(404,"Предмет не найден")
+        stake, price = source["price_stars"], target["price_stars"]
         if stake <= 0 or price <= 0 or stake * 4 > price * 3:
             raise HTTPException(400,"Выберите цель с шансом до 75% включительно")
-        chance_bp=upgrade_chance_bp(stake,price)
-        if body.expected_chance_bp != chance_bp:
-            raise HTTPException(409,"Шанс изменился. Обновите приложение перед апгрейдом.")
-        if star_mode:
-            debit=con.execute("UPDATE users SET balance=balance-? WHERE tg_id=? AND balance>=?",(stake,tg_id,stake))
-            if debit.rowcount != 1:
-                raise HTTPException(400,"Недостаточно звёзд")
+        chance_bp = stake * 10000 // price
         roll=secrets.randbelow(10000); success=roll<chance_bp
         new_inventory_id=None
-        if not star_mode:
-            con.execute("UPDATE inventory SET status=? WHERE id=? AND tg_id=? AND status='owned'",("upgraded" if success else "burned",body.inventory_id,tg_id))
         if success:
-            cur=con.execute("INSERT INTO inventory(tg_id,gift_id,acquired_at) VALUES(?,?,?)",(tg_id,target["id"],now()))
+            con.execute("UPDATE inventory SET status='upgraded' WHERE id=?",(body.inventory_id,))
+            cur=con.execute("INSERT INTO inventory(tg_id,gift_id,acquired_at) VALUES(?,?,?)",(user["tg_id"],target["id"],now()))
             new_inventory_id=cur.lastrowid
-        balance=con.execute("SELECT balance FROM users WHERE tg_id=?",(tg_id,)).fetchone()[0]
-        result={"success":success,"chance":chance_bp/100,"roll":roll,"gift_id":target["id"] if success else None,"inventory_id":new_inventory_id,"balance":balance}
-        if star_mode:
-            con.execute("INSERT INTO transactions(tg_id,type,amount,currency,status,reference,note,created_at) VALUES(?,?,?,?,?,?,?,?)",
-                (tg_id,"upgrade_bet",-stake,"XTR","completed",body.request_id,json.dumps({"request":request_data,"result":result}),now()))
-        log_action(con,tg_id,tg_id,"upgrade",f"{'stars:'+str(stake) if star_mode else source['gift_id']}->{target['id']};chance={chance_bp};roll={roll};success={success}")
-    return result
-
-@app.post("/api/inventory/sell-batch")
-def sell_inventory_batch(body: InventoryBatchSaleBody, user=Depends(current_user)):
-    """Sell exactly the selected gifts, all or none, at the confirmed price."""
-    ids = body.inventory_ids
-    if len(set(ids)) != len(ids):
-        raise HTTPException(422, "Повторяющиеся подарки в списке")
-    tg_id = user["tg_id"]
-    with connect() as con:
-        con.execute("BEGIN IMMEDIATE")
-        placeholders = ",".join("?" for _ in ids)
-        items = con.execute(f"""SELECT i.id, i.gift_id, g.price_stars FROM inventory i
-            JOIN gifts g ON g.id=i.gift_id
-            WHERE i.tg_id=? AND i.status='owned' AND i.id IN ({placeholders})
-            AND g.id NOT LIKE 'stars-%' AND COALESCE(g.image_status,'')!='star'""",
-            (tg_id, *ids)).fetchall()
-        if len(items) != len(ids):
-            raise HTTPException(409, "Один из подарков уже продан или недоступен. Обновите инвентарь.")
-        total = sum(int(item["price_stars"]) for item in items)
-        if total <= 0 or any(item["price_stars"] <= 0 for item in items) or total != body.expected_total:
-            raise HTTPException(409, "Стоимость подарков изменилась. Проверьте актуальные цены.")
-        con.execute(f"UPDATE inventory SET status='sold' WHERE tg_id=? AND status='owned' AND id IN ({placeholders})", (tg_id, *ids))
-        con.execute("UPDATE users SET balance=balance+? WHERE tg_id=?", (total, tg_id))
-        for item in items:
-            con.execute("INSERT INTO transactions(tg_id,type,amount,currency,status,reference,note,created_at) VALUES(?,?,?,?,?,?,?,?)",
-                (tg_id, "inventory_sale", item["price_stars"], "XTR", "completed", str(item["id"]), item["gift_id"], now()))
-            log_action(con, tg_id, tg_id, "inventory_sale", f"{item['gift_id']}:{item['price_stars']}")
-        balance = con.execute("SELECT balance FROM users WHERE tg_id=?", (tg_id,)).fetchone()[0]
-    return {"ok": True, "balance": balance, "sold_for": total, "inventory_ids": ids}
-
+        else:
+            con.execute("UPDATE inventory SET status='burned' WHERE id=?",(body.inventory_id,))
+        log_action(con,user["tg_id"],user["tg_id"],"upgrade",f"{source['gift_id']}->{target['id']};chance={chance_bp};roll={roll};success={success}")
+    return {"success":success,"chance":chance_bp/100,"roll":roll,"gift_id":target["id"] if success else None,"inventory_id":new_inventory_id}
 
 @app.post("/api/inventory/{inventory_id}/sell")
 def sell_inventory(inventory_id: int, user=Depends(current_user)):
@@ -1082,9 +1037,9 @@ def list_withdrawals(user=Depends(current_user)):
 def live_drops():
     with connect() as con:
         rows=con.execute("""SELECT t.id,t.type,t.amount,t.created_at,t.note,t.reference,u.username,u.first_name,
-          g.name AS gift_name,g.price_stars AS gift_price,g.image AS gift_image,d.tier AS luck_tier,d.chance_pct
+          g.name AS gift_name,g.price_stars AS gift_price,g.image AS gift_image
           FROM transactions t JOIN users u ON u.tg_id=t.tg_id
-          LEFT JOIN gifts g ON g.id=t.note LEFT JOIN case_draws d ON d.transaction_id=t.id
+          LEFT JOIN gifts g ON g.id=t.note
           WHERE t.type IN ('case_open','crash_cashout','mines_cashout') ORDER BY t.id DESC LIMIT 12""").fetchall()
     result=[]
     for row in rows:
@@ -1156,15 +1111,11 @@ def crash_state(user=Depends(current_user)):
 
 class SlotsSpinBody(BaseModel):
     bet: int = Field(ge=25, le=1000000)
-    expected_win_bp: int = Field(ge=1, le=10000)
 
 
 @app.post("/api/slots/spin")
 def slots_spin(body: SlotsSpinBody, user=Depends(current_user)):
-    """Public, account-independent NFT probability."""
-    require_game_subscription(user["tg_id"])
-    if body.expected_win_bp != SLOTS_WIN_BP:
-        raise HTTPException(409,"Шанс изменился. Обновите приложение перед ставкой.")
+    """One server-authoritative slot spin: exactly 10% NFT win probability."""
     with connect() as con:
         con.execute("BEGIN IMMEDIATE")
         current=con.execute("SELECT balance FROM users WHERE tg_id=?",(user["tg_id"],)).fetchone()["balance"]
@@ -1175,7 +1126,7 @@ def slots_spin(body: SlotsSpinBody, user=Depends(current_user)):
         if not pool:
             raise HTTPException(503,"Каталог NFT временно недоступен")
         roll=secrets.randbelow(10000)
-        won=roll<SLOTS_WIN_BP
+        won=roll<1000
         selected=None
         inventory_id=None
         if won:
@@ -1193,7 +1144,7 @@ def slots_spin(body: SlotsSpinBody, user=Depends(current_user)):
               VALUES(?,?,?,?,?,?,?,?)""",
               (user["tg_id"],"slots_nft_win",0,"XTR","completed",str(inventory_id),selected["id"],now()))
         log_action(con,user["tg_id"],user["tg_id"],"slots_spin",
-                   f"bet={body.bet};chance_bp={SLOTS_WIN_BP};roll={roll};win={int(won)};gift={selected['id'] if selected else ''}")
+                   f"bet={body.bet};roll={roll};win={int(won)};gift={selected['id'] if selected else ''}")
         new_balance=con.execute("SELECT balance FROM users WHERE tg_id=?",(user["tg_id"],)).fetchone()["balance"]
     return {
       "won":won,
@@ -1203,7 +1154,7 @@ def slots_spin(body: SlotsSpinBody, user=Depends(current_user)):
       "balance":new_balance,
       "bet":body.bet,
       "roll":roll,
-      "win_probability":SLOTS_WIN_BP/100
+      "win_probability":10
     }
 
 
@@ -1213,7 +1164,7 @@ class CrashBetBody(BaseModel):
 class MinesStartBody(BaseModel):
     bet: int = Field(ge=25, le=1000000)
     grid_size: int
-    mine_count: int = Field(ge=MIN_MINES, le=48)
+    mine_count: int = Field(ge=4, le=48)
 
 class MinesRevealBody(BaseModel):
     cell_index: int = Field(ge=0, le=48)
@@ -1237,10 +1188,9 @@ def mines_active(user=Depends(current_user)):
 
 @app.post("/api/mines/start")
 def mines_start(body:MinesStartBody,user=Depends(current_user)):
-    require_game_subscription(user["tg_id"])
     if body.grid_size not in (3,5,7):raise HTTPException(400,"Размер поля должен быть 3, 5 или 7")
     total=body.grid_size*body.grid_size
-    if body.mine_count<MIN_MINES or body.mine_count>=total:raise HTTPException(400,f"Количество мин должно быть от {MIN_MINES} до размера поля минус 1")
+    if body.mine_count<4 or body.mine_count>=total:raise HTTPException(400,"Количество мин должно быть от 4 до размера поля минус 1")
     with connect() as con:
         con.execute("BEGIN IMMEDIATE")
         if con.execute("SELECT 1 FROM mines_games WHERE tg_id=? AND status='active'",(user["tg_id"],)).fetchone():
@@ -1306,7 +1256,6 @@ def mines_cashout(game_id:int,user=Depends(current_user)):
 
 @app.post("/api/crash/bet")
 def crash_bet(body: CrashBetBody, user=Depends(current_user)):
-    require_game_subscription(user["tg_id"])
     with connect() as con:
         con.execute("BEGIN IMMEDIATE")
         round_row=_ensure_crash_round(con)
@@ -1399,40 +1348,6 @@ def admin_search(q: str="", admin=Depends(admin_user)):
             rows = con.execute(f"SELECT {columns} FROM users ORDER BY tg_id LIMIT 30").fetchall()
         result = [{**dict(row), "rating": profile_rating(con, row["tg_id"])} for row in rows]
     return result
-
-@app.get("/api/admin/users/resolve")
-def admin_resolve(q: str = "", admin=Depends(admin_user)):
-    raw=q.strip()
-    if not raw or len(raw)>100:
-        return []
-    with connect() as con:
-        if raw.isascii() and raw.isdigit():
-            if len(raw)>16 or int(raw)>2**52-1:
-                return []
-            rows=con.execute("SELECT * FROM users WHERE tg_id=?",(int(raw),)).fetchall()
-        else:
-            name=raw.removeprefix("@").strip()
-            if not name:
-                return []
-            rows=con.execute("SELECT * FROM users WHERE lower(username)=lower(?) ORDER BY tg_id",(name,)).fetchall()
-        return [cq.user_summary(con,r) for r in rows]
-
-
-@app.post("/api/admin/users/{tg_id}/simulate")
-def admin_simulate_case(tg_id: int, body: CaseSimulationBody, admin=Depends(admin_user)):
-    with connect() as con:
-        row=con.execute("SELECT luck_tier FROM users WHERE tg_id=?",(tg_id,)).fetchone()
-        if not row:
-            raise HTTPException(404,"Пользователь не найден")
-        case, outcomes = cq.catalog_case(con,body.case_id)
-        tier = LuckTier.normal
-        weights = effective_weights(body.case_id,tier,case["price_stars"],outcomes)
-    items=simulate(weights,10000)
-    favorable={o.outcome_id for o in weights if o.payout>case["price_stars"]}
-    wins=sum(o["count"] for o in items if o["outcome_id"] in favorable)
-    return {"case_id":body.case_id,"tier":tier.value,"count":10000,"observed_win_pct":wins/100,
-            **disclosure(weights,case["price_stars"]),"frequencies":items}
-
 
 @app.post("/api/admin/users/{tg_id}/rating")
 def admin_rating(tg_id: int, body: AdminRatingBody, admin=Depends(admin_user)):
