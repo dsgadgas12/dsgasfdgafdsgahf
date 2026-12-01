@@ -2,7 +2,7 @@ const fs=require('node:fs');
 const assert=require('node:assert/strict');
 const path=require('node:path');
 const vm=require('node:vm');
-const bundle=fs.readFileSync(path.join(__dirname,'../webapp/assets/index-cloude202.js'),'utf8');
+const bundle=fs.readFileSync(path.join(__dirname,'../webapp/assets/index-cloude203.js'),'utf8');
 function extract(start,end){const i=bundle.indexOf(start),j=bundle.indexOf(end,i+1);assert.ok(i>=0&&j>i,start);return bundle.slice(i,j);}
 const ctx=vm.createContext({});
 vm.runInContext(extract('const isStarPrize','const starTier')+extract('const UPGRADE_ARC_CENTER_DEGREES','function UpgradeScreen(')+'\nthis.sale=batchSaleDetails;this.stop=upgradeStopDegrees;this.geometry=upgradeArcGeometry;this.center=UPGRADE_ARC_CENTER_DEGREES;this.radius=UPGRADE_RING_RADIUS;',ctx);

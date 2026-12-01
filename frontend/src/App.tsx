@@ -40,7 +40,7 @@ type CrashState = {
 type OwnedGift = { uid: string; giftId: string; acquiredAt: number };
 type Page = "games"|"leaders"|"shop"|"profile"|"cases"|"case-detail"|"free-case"|"upgrade"|"slots"|"crash"|"mines"|"admin";
 type PaymentMethod = "gram"|"stars"|"gift";
-const UI_BUILD = "20261130-deploy-20.2";
+const UI_BUILD = "20261201-deploy-20.3";
 const NAV_PAGES: Page[] = ["games","leaders","shop","profile","cases"];
 // Store only navigation preferences, never balances, inventory, credentials or payment results.
 function readUiSession():{page:Page;method:PaymentMethod;topup:boolean} {
@@ -963,7 +963,7 @@ export default function App() {
     <div className="app-overlays">
     <AnimatePresence>
       {ratingSelection&&<Modal key="profile-rating" title="Рейтинг профиля" className="rating-modal" onClose={()=>setRatingSelection(null)}><RatingSheet rating={ratingSelection} onClose={()=>setRatingSelection(null)}/></Modal>}
-      {leaderSelection && <Modal key="leader-stats" title="Статистика игрока" className="player-stats-modal" onClose={()=>setLeaderSelection(null)}><LeaderStatsSheet row={leaderSelection.row} rank={leaderSelection.rank} token={token} onClose={()=>setLeaderSelection(null)}/></Modal>}
+      {leaderSelection && <Modal key="leader-stats" title={leaderSelection.row.seedIndex!==null?"Топ":"Статистика игрока"} className="player-stats-modal" onClose={()=>setLeaderSelection(null)}><LeaderStatsSheet row={leaderSelection.row} rank={leaderSelection.rank} token={token} onClose={()=>setLeaderSelection(null)}/></Modal>}
       {modalGift && <Modal key="gift-detail" onClose={()=>{setModalGift(null);setModalInventoryUid("");}}>
         <div className="gift-modal">
           <motion.div className="gift-modal-art live-gift-art" initial={{opacity:0,scale:reducedMotion?1:.92}} animate={{opacity:1,scale:1}} transition={{type:"spring",stiffness:260,damping:24}}><GiftImage gift={modalGift}/></motion.div>
@@ -1687,8 +1687,23 @@ function PlayerStatsRows({stats,showSpent=true}:{stats:PlayerStats|null;showSpen
     <div><dt>Винрейт</dt><dd>{stats?.winrate==null?"—":`${stats.winrate.toLocaleString("ru-RU",{minimumFractionDigits:2,maximumFractionDigits:2})}%`}</dd></div>
   </dl>;
 }
+function useLeaderboardHour(){
+  const [hour,setHour]=React.useState(()=>demoHour(Date.now()));
+  React.useEffect(()=>{
+    const refresh=()=>setHour(demoHour(Date.now()));
+    const timer=window.setInterval(refresh,1000);
+    document.addEventListener("visibilitychange",refresh);
+    return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",refresh);};
+  },[]);
+  return hour;
+}
 function LeaderStatsSheet({row,rank,token,onClose}:{row:LeaderRow;rank:number;token:string;onClose:()=>void}){
   const isDemo=row.seedIndex!==null;
+  const hour=useLeaderboardHour();
+  const currentRows=React.useMemo(()=>isDemo?demoLeaderRows(hour):[],[isDemo,hour]);
+  const currentIndex=currentRows.findIndex(item=>item.key===row.key);
+  const currentRow=currentIndex>=0?currentRows[currentIndex]:row;
+  const currentRank=currentIndex>=0?currentIndex+1:rank;
   const {stats,failed}=usePlayerStats(token,row.tgId,!isDemo);
   const data=stats;
   return <div className="player-stats-sheet">
@@ -1696,14 +1711,14 @@ function LeaderStatsSheet({row,rank,token,onClose}:{row:LeaderRow;rank:number;to
     <span className="sheet-grabber" aria-hidden="true"/>
     <div className="player-stats-head">
       <div className="player-stats-identity"><span className="leader-avatar"><span>{Array.from(row.name)[0]?.toUpperCase()||"?"}</span>{row.photo&&<img src={row.photo} alt="" onError={e=>{e.currentTarget.style.display="none";}}/>}</span><b title={row.name}>{row.name}</b></div>
-      <span className="player-stats-rank">{rank?`Место #${rank}`:"Вне топа"}</span>
+      <span className="player-stats-rank">{isDemo?`Место #${currentRank}`:"Личная статистика"}</span>
     </div>
     <div className="player-stats-card">
-      <div className="player-stats-title"><h3>Статистика</h3>{isDemo&&<span>Условные данные</span>}</div>
-      {isDemo?<><p className="leaderboard-data-note">Условные баллы, не реальные расходы или выигрыши.</p><div className="leader-demo-points"><b>{fmt(row.total)}</b> условных баллов</div></>:<PlayerStatsRows stats={data}/>}
+      <div className="player-stats-title"><h3>{isDemo?"Условные баллы":"Статистика"}</h3></div>
+      {isDemo?<div className="leader-demo-points"><b>{fmt(currentRow.total)}</b></div>:<PlayerStatsRows stats={data}/>}
       {!isDemo&&!stats?<p role="status">{failed?"Не удалось загрузить статистику. Повторяем запрос…":"Загрузка…"}</p>:null}
     </div>
-    {(row.gift||row.nft)&&<div className="player-stats-gift">{row.gift?<img src={row.gift.src} alt=""/>:row.nft&&<GiftImage gift={row.nft}/>}<span><small>{isDemo?"Иллюстрация подарка":"Самый дорогой NFT"}</small><b>{row.gift?.name||row.nft?.name}</b></span>{row.nft&&<StarPrice value={row.nft.price_stars}/>}</div>}
+    {(row.gift||row.nft)&&<div className="player-stats-gift">{row.gift?<img src={row.gift.src} alt=""/>:row.nft&&<GiftImage gift={row.nft}/>}<span><small>{isDemo?"Иллюстрация":"Самый дорогой NFT"}</small><b>{row.gift?.name||row.nft?.name}</b></span>{row.nft&&<StarPrice value={row.nft.price_stars}/>}</div>}
     </div>
     <motion.button type="button" className="player-stats-done" whileTap={{scale:.97}} onClick={onClose}>Хорошо</motion.button>
   </div>;
@@ -1712,14 +1727,7 @@ function LeaderStatsSheet({row,rank,token,onClose}:{row:LeaderRow;rank:number;to
 function LeadersScreen({token,photoUrl,onSelect}:{token:string;photoUrl:string;onSelect:(row:LeaderRow,rank:number)=>void}) {
   const [data,setData]=React.useState<LeaderData|null>(null);
   const [failed,setFailed]=React.useState(false);
-  const [table,setTable]=React.useState<"real"|"demo">("demo");
-  const [hour,setHour]=React.useState(()=>demoHour(Date.now()));
-  React.useEffect(()=>{
-    const refreshHour=()=>setHour(demoHour(Date.now()));
-    const timer=window.setInterval(refreshHour,1000);
-    document.addEventListener("visibilitychange",refreshHour);
-    return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",refreshHour);};
-  },[]);
+  const hour=useLeaderboardHour();
   React.useEffect(()=>{
     setData(null);setFailed(false);
     if(!token)return;
@@ -1734,11 +1742,8 @@ function LeadersScreen({token,photoUrl,onSelect}:{token:string;photoUrl:string;o
     return()=>{active=false;window.clearTimeout(timer);};
   },[token]);
   const art=(i:number)=><img className="gift-image" src={topGifts[i].src} alt={topGifts[i].name} loading="lazy"/>;
-  const realRows=React.useMemo(()=>realLeaderRows(data?.entries||[]),[data]);
-  const hourlyRows=React.useMemo(()=>demoLeaderRows(hour),[hour]);
-  const rows=table==="demo"?hourlyRows:realRows;
+  const rows=React.useMemo(()=>demoLeaderRows(hour),[hour]);
   const me=data?.me;
-  const rank=me?realRows.findIndex(row=>row.tgId===me.tg_id)+1:0;
   const best=me?.best_nft;
   return <div className="page-stack leaderboard-screen">
     <section className="leader-hero">
@@ -1749,19 +1754,15 @@ function LeadersScreen({token,photoUrl,onSelect}:{token:string;photoUrl:string;o
     <section className="leader-bonus"><h2>Дополнительные призы</h2><p>Иллюстрация призов для топ-100</p>
       <div className="leader-bonus-grid">{bonusGifts.map(([i,n])=><div className="leader-bonus-item" key={i}><div className="leader-bonus-image">{art(i)}</div><b>{n}</b><span>{topGifts[i].name}</span></div>)}</div>
     </section>
-    <button type="button" className="leader-you leader-you-click" disabled={!me} onClick={()=>{if(me)onSelect({key:`user-${me.tg_id}`,name:"Вы",photo:photoUrl,total:me.spent_stars,seedIndex:null,gift:null,nft:best||null,tgId:me.tg_id},rank);}}><span className="leader-you-rank">{rank||"—"}</span><div className="leader-avatar"><span>В</span>{photoUrl&&<img src={photoUrl} alt="" onError={e=>{e.currentTarget.style.display="none";}}/>}</div><div className="leader-usercopy"><b>Вы · реальный топ</b>{me?<><strong><CurrencyIcon/>{fmt(me.spent_stars)} <small>потрачено</small></strong><small>{best?`${best.name} · ${fmt(best.price_stars)} ⭐`:"Нет NFT"}</small></>:<small>{failed?"Не удалось загрузить статистику":token?"Загрузка…":"Войдите через Telegram"}</small>}</div>{best?<span className="leader-won-gift" title={`${best.name} · ${fmt(best.price_stars)} ⭐`}><GiftImage gift={best}/></span>:<small>—</small>}</button>
+    <button type="button" className="leader-you leader-you-click" disabled={!me} onClick={()=>{if(me)onSelect({key:`user-${me.tg_id}`,name:"Вы",photo:photoUrl,total:me.spent_stars,seedIndex:null,gift:null,nft:best||null,tgId:me.tg_id},0);}}><span className="leader-you-rank">—</span><div className="leader-avatar"><span>В</span>{photoUrl&&<img src={photoUrl} alt="" onError={e=>{e.currentTarget.style.display="none";}}/>}</div><div className="leader-usercopy"><b>Вы</b>{me?<><strong><CurrencyIcon/>{fmt(me.spent_stars)} <small>потрачено</small></strong><small>{best?`${best.name} · ${fmt(best.price_stars)} ⭐`:"Нет NFT"}</small></>:<small>{failed?"Не удалось загрузить статистику":token?"Загрузка…":"Войдите через Telegram"}</small>}</div>{best?<span className="leader-won-gift" title={`${best.name} · ${fmt(best.price_stars)} ⭐`}><GiftImage gift={best}/></span>:<small>—</small>}</button>
     <div className="leader-list-heading leader-heading-compact">
-      <b>{table==="demo"?"Топ":"Реальный топ"}</b>
-      <span>{rows.length} / 100</span>
-      <button type="button" className="leader-mode-toggle" onClick={()=>setTable(table==="demo"?"real":"demo")}>{table==="demo"?"Реальные игроки":"Условный топ"}</button>
+      <b>Топ</b><span>{rows.length} / 100 · симуляция</span>
     </div>
-    <p className="leaderboard-data-note">{table==="demo"?"Симуляция рейтинга: условные баллы обновляются каждый час. Не реальные расходы или призы.":"Рейтинг по фактическим расходам за всё время."}</p>
-    {!rows.length&&<div className="empty-state">{failed?"Не удалось загрузить рейтинг":data?"Пока нет записанных расходов":token?"Загрузка…":"Откройте приложение через Telegram"}</div>}
     <div className="leader-list">{rows.map((row,i)=>{
       const {key,name,total,gift,nft}=row;
       return <div key={key}><button type="button" className="leader-row season-row" aria-haspopup="dialog" onClick={()=>onSelect(row,i+1)}>
         <span className="leader-rank">{i+1}</span><span className="leader-avatar">{row.seedIndex===null&&<span>{Array.from(name)[0]?.toUpperCase()||"?"}</span>}{row.photo&&<img loading="lazy" src={row.photo} alt="" onError={e=>{e.currentTarget.style.display="none";}}/>}</span>
-        <span className="leader-usercopy"><b><span className="leader-display-name">{name}</span></b><strong>{table==="demo"?<>{fmt(total)} <small>баллов</small></>:<><CurrencyIcon/>{fmt(total)}</>}</strong></span>
+        <span className="leader-usercopy"><b><span className="leader-display-name">{name}</span></b><strong>{fmt(total)} <small>баллов</small></strong></span>
         <span className="leader-won-gift">{gift?<img loading="lazy" className="gift-image" src={gift.src} alt={gift.name}/>:nft?<GiftImage gift={nft}/>:<small>—</small>}</span></button>
 
       </div>;
