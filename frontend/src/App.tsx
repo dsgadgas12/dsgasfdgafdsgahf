@@ -1934,7 +1934,7 @@ function UpgradeScreen({inventory,balance,onBalance,initialUid,token,onBack,onRe
   const previewFailed=!!previewError&&previewError.key===previewKey&&previewError.version===previewVersion&&!ready;
   const chance=ready?preview!.chance_bp/100:0;
   const resetSelection=()=>{setDisplayChance(null);setSettled(null);};
-  const changeMode=(mode:"gift"|"stars")=>{if(spinning||mode===sourceMode)return;setSourceMode(mode);setSourceUid("");setTargetId("");resetSelection();};
+  const changeMode=(mode:"gift"|"stars")=>{if(spinning||mode===sourceMode)return;requestRef.current=null;setPreview(null);setPreviewError(null);setPreviewVersion(v=>v+1);setSourceMode(mode);setSourceUid("");setTargetId("");resetSelection();};
   const quickTarget=(mult:number)=>{
     if(!stake)return;
     const next=targets.find(g=>g.price_stars>=stake*mult);
@@ -1946,7 +1946,7 @@ function UpgradeScreen({inventory,balance,onBalance,initialUid,token,onBack,onRe
     if(!ready||!preview){setPreviewVersion(v=>v+1);onToast("Проверяем шанс апгрейда");return;}
     const isStars=sourceMode==="stars";
     if(!token||(!isStars&&(!source||!sourceGift||!/^\d+$/.test(source.uid)))){onToast("Открой бота заново через Telegram");return;}
-    const requestKey=`${stake}:${target.id}`;
+    const requestKey=`${sourceMode}:${stake}:${target.id}:${preview.chance_bp}`;
     if(isStars&&requestRef.current?.key!==requestKey){requestRef.current={key:requestKey,id:Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join(""),chanceBp:preview.chance_bp};}
     const request=isStars?requestRef.current:null;
     audio.stop();audio.unlock();

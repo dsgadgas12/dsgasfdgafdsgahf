@@ -121,6 +121,12 @@ def init_db():
           tg_id INTEGER PRIMARY KEY, target_gift_id TEXT NOT NULL, stake_stars INTEGER NOT NULL,
           FOREIGN KEY(tg_id) REFERENCES users(tg_id), FOREIGN KEY(target_gift_id) REFERENCES gifts(id)
         );
+        CREATE TABLE IF NOT EXISTS upgrade_retry_modes(
+          tg_id INTEGER NOT NULL, source_mode TEXT NOT NULL CHECK(source_mode IN ('gift','stars')),
+          target_gift_id TEXT NOT NULL, stake_stars INTEGER NOT NULL,
+          PRIMARY KEY(tg_id,source_mode),
+          FOREIGN KEY(tg_id) REFERENCES users(tg_id), FOREIGN KEY(target_gift_id) REFERENCES gifts(id)
+        );
         CREATE TABLE IF NOT EXISTS upgrade_star_requests(
           tg_id INTEGER NOT NULL, request_id TEXT NOT NULL, stake INTEGER NOT NULL,
           target_gift_id TEXT NOT NULL, expected_chance_bp INTEGER NOT NULL,
@@ -198,6 +204,11 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_inventory_user ON inventory(tg_id,status);
         CREATE INDEX IF NOT EXISTS idx_transactions_user ON transactions(tg_id,created_at);
         """)
+        # Old retry rows came from the NFT-only implementation; migrate them to gift mode.
+        con.execute("""INSERT OR IGNORE INTO upgrade_retry_modes(tg_id,source_mode,target_gift_id,stake_stars)
+                      SELECT tg_id,'gift',target_gift_id,stake_stars FROM upgrade_retry""")
+        con.execute("DROP TABLE upgrade_retry")
+        con.commit()
         con.execute("BEGIN IMMEDIATE")
         withdrawal_columns={row["name"] for row in con.execute("PRAGMA table_info(withdrawal_requests)").fetchall()}
         if "inventory_ids_json" not in withdrawal_columns:
@@ -971,7 +982,8 @@ def upgrade_parameters(con, tg_id: int, inventory_id: Optional[int], target_gift
     price = target["price_stars"]
     if stake <= 0 or price <= 0 or stake * 4 > price * 3:
         raise HTTPException(400,"Выберите цель с базовым шансом до 75% включительно")
-    retry=con.execute("SELECT target_gift_id,stake_stars FROM upgrade_retry WHERE tg_id=?",(tg_id,)).fetchone()
+    source_mode = "stars" if stars is not None else "gift"
+    retry=con.execute("SELECT target_gift_id,stake_stars FROM upgrade_retry_modes WHERE tg_id=? AND source_mode=?",(tg_id,source_mode)).fetchone()
     guaranteed=bool(retry and retry["target_gift_id"]==target_gift_id and retry["stake_stars"]==stake)
     chance_bp=10000 if guaranteed else stake * 10000 // price
     return source,target,chance_bp,guaranteed
@@ -1018,11 +1030,12 @@ def upgrade(body: UpgradeBody, user=Depends(current_user)):
         if success:
             cur=con.execute("INSERT INTO inventory(tg_id,gift_id,acquired_at) VALUES(?,?,?)",(tg_id,target["id"],now()))
             new_inventory_id=cur.lastrowid
-            con.execute("DELETE FROM upgrade_retry WHERE tg_id=?",(tg_id,))
+            con.execute("DELETE FROM upgrade_retry_modes WHERE tg_id=? AND source_mode=?", (tg_id,"stars" if is_stars else "gift"))
         else:
-            con.execute("""INSERT INTO upgrade_retry(tg_id,target_gift_id,stake_stars) VALUES(?,?,?)
-              ON CONFLICT(tg_id) DO UPDATE SET target_gift_id=excluded.target_gift_id,stake_stars=excluded.stake_stars""",
-              (tg_id,target["id"],stake))
+            source_mode = "stars" if is_stars else "gift"
+            con.execute("""INSERT INTO upgrade_retry_modes(tg_id,source_mode,target_gift_id,stake_stars) VALUES(?,?,?,?)
+              ON CONFLICT(tg_id,source_mode) DO UPDATE SET target_gift_id=excluded.target_gift_id,stake_stars=excluded.stake_stars""",
+              (tg_id,source_mode,target["id"],stake))
         source_label=f"stars:{stake}" if is_stars else source["gift_id"]
         log_action(con,tg_id,tg_id,"upgrade",f"{source_label}->{target['id']};chance={chance_bp};roll={roll};success={success};guaranteed={int(guaranteed)}")
         balance=con.execute("SELECT balance FROM users WHERE tg_id=?",(tg_id,)).fetchone()["balance"]
