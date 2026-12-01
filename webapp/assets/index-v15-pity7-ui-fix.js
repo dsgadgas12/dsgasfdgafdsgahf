@@ -2307,9 +2307,7 @@ function CaseDetail({ c, opening, roulettePrizes, rouletteFastMode, openCount, f
             c.id === "free-case" && freeCaseRemainingMs > 0 && React.createElement("div", { className: "free-case-cooldown" },
                 React.createElement(Clock3, { size: 14 }),
                 React.createElement("b", null, formatCompactCountdown(freeCaseRemainingMs))),
-            c.id !== "free-case" && React.createElement("details", { className: "muted", key: c.id, style: { fontSize: 11, lineHeight: 1.4 } },
-                React.createElement("summary", { style: { cursor: "pointer" } }, "\u0423\u0441\u043B\u043E\u0432\u0438\u044F \u0432\u044B\u043F\u0430\u0434\u0435\u043D\u0438\u044F"),
-                React.createElement("div", { style: { paddingTop: 6 } }, "\u041A\u0430\u0436\u0434\u043E\u0435 7-\u0435 \u043F\u043B\u0430\u0442\u043D\u043E\u0435 \u043E\u0442\u043A\u0440\u044B\u0442\u0438\u0435 \u044D\u0442\u043E\u0433\u043E \u043A\u0435\u0439\u0441\u0430 \u043D\u0430 \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u0435: NFT \u043D\u0435 \u0434\u0435\u0448\u0435\u0432\u043B\u0435 \u0446\u0435\u043D\u044B \u043A\u0435\u0439\u0441\u0430. \u0412 \u043E\u0441\u0442\u0430\u043B\u044C\u043D\u044B\u0445 \u043E\u0442\u043A\u0440\u044B\u0442\u0438\u044F\u0445: NFT \u0434\u0435\u0448\u0435\u0432\u043B\u0435 \u0446\u0435\u043D\u044B \u043A\u0435\u0439\u0441\u0430 \u0438\u043B\u0438 100/300 \u2B50. \u041F\u0440\u0438\u0437 \u0432\u044B\u0431\u0438\u0440\u0430\u0435\u0442\u0441\u044F \u043F\u043E \u0432\u0435\u0441\u0430\u043C \u0432\u043D\u0443\u0442\u0440\u0438 \u0441\u043E\u043E\u0442\u0432\u0435\u0442\u0441\u0442\u0432\u0443\u044E\u0449\u0435\u0439 \u0433\u0440\u0443\u043F\u043F\u044B.")),
+            c.id !== "free-case" && 
             React.createElement(Button, { kind: "primary", disabled: opening || (c.id === "free-case" && freeCaseRemainingMs > 0), onClick: () => onOpen(c.id === "free-case" ? false : fastMode) }, opening ? "Открываем..." : c.price_stars === 0 ? "Открыть бесплатно" : React.createElement(React.Fragment, null,
                 "\u041E\u0442\u043A\u0440\u044B\u0442\u044C \u0437\u0430 ",
                 React.createElement(CurrencyIcon, null),
@@ -3029,7 +3027,7 @@ function UpgradeScreen({ inventory, balance, onBalance, initialUid, token, onBac
     const chance = ready ? preview.chance_bp / 100 : 0;
     const resetSelection = () => { setDisplayChance(null); setSettled(null); };
     const changeMode = (mode) => { if (spinning || mode === sourceMode)
-        return; setSourceMode(mode); setSourceUid(""); setTargetId(""); resetSelection(); };
+        return; requestRef.current = null; setPreview(null); setPreviewError(null); setPreviewVersion(v => v + 1); setSourceMode(mode); setSourceUid(""); setTargetId(""); resetSelection(); };
     const quickTarget = (mult) => {
         if (!stake)
             return;
@@ -3058,7 +3056,9 @@ function UpgradeScreen({ inventory, balance, onBalance, initialUid, token, onBac
             onToast("Открой бота заново через Telegram");
             return;
         }
-        const requestKey = `${stake}:${target.id}`;
+        // Bind an idempotency request to the exact quote and stake source.
+        // Switching Stars <-> NFT can produce the same amount/target but a different chance.
+        const requestKey = `${sourceMode}:${stake}:${target.id}:${preview.chance_bp}`;
         if (isStars && requestRef.current?.key !== requestKey) {
             requestRef.current = { key: requestKey, id: Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join(""), chanceBp: preview.chance_bp };
         }

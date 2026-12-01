@@ -1463,10 +1463,7 @@ function CaseDetail({c,opening,roulettePrizes,rouletteFastMode,openCount,fastMod
     </div>
     <div className="case-open-footer">
       {c.id==="free-case" && freeCaseRemainingMs>0 && <div className="free-case-cooldown"><Clock3 size={14}/><b>{formatCompactCountdown(freeCaseRemainingMs)}</b></div>}
-      {c.id!=="free-case"&&<details className="muted" key={c.id} style={{fontSize:11,lineHeight:1.4}}>
-        <summary style={{cursor:"pointer"}}>Условия выпадения</summary>
-        <div style={{paddingTop:6}}>Каждое 7-е платное открытие этого кейса на аккаунте: NFT не дешевле цены кейса. В остальных открытиях: NFT дешевле цены кейса или 100/300 ⭐. Приз выбирается по весам внутри соответствующей группы.</div>
-      </details>}
+
       <Button kind="primary" disabled={opening||(c.id==="free-case"&&freeCaseRemainingMs>0)} onClick={()=>onOpen(c.id==="free-case"?false:fastMode)}>
         {opening?"Открываем...":c.price_stars===0?"Открыть бесплатно":<>Открыть за <CurrencyIcon/> {fmt(totalCost)}</>}
       </Button>

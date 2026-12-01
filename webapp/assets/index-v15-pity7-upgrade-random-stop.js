@@ -2327,9 +2327,7 @@ function CaseDetail({ c, opening, roulettePrizes, rouletteFastMode, openCount, f
             React.createElement("span", { className: "live-dot" }),
             " ",
             count > 1 ? `Одновременно откроется ${count} кейса` : "Внутри кейса — оригинальные Telegram Gifts"),
-        c.id !== "free-case" && React.createElement("div", { className: "case-pity-note" },
-            React.createElement(Shield, { size: 15 }),
-            React.createElement("span", null, "\u041d\u0430 \u043a\u0430\u0436\u0434\u043e\u043c 7-\u043c \u043e\u0442\u043a\u0440\u044b\u0442\u0438\u0438 \u044d\u0442\u043e\u0433\u043e \u043a\u0435\u0439\u0441\u0430 \u0433\u0430\u0440\u0430\u043d\u0442\u0438\u0440\u043e\u0432\u0430\u043d NFT \u0441\u0442\u043e\u0438\u043c\u043e\u0441\u0442\u044c\u044e \u043d\u0435 \u043d\u0438\u0436\u0435 \u0446\u0435\u043d\u044b \u043a\u0435\u0439\u0441\u0430. \u0412 \u043e\u0441\u0442\u0430\u043b\u044c\u043d\u044b\u0445 \u043e\u0442\u043a\u0440\u044b\u0442\u0438\u044f\u0445 \u2014 NFT \u0434\u0435\u0448\u0435\u0432\u043b\u0435 \u0446\u0435\u043d\u044b \u043a\u0435\u0439\u0441\u0430 \u0438\u043b\u0438 100/300 \u2b50 (\u043f\u043e \u0432\u0435\u0441\u0430\u043c \u043f\u0440\u0438\u0437\u043e\u0432).")),
+        c.id !== "free-case" && 
         React.createElement("div", { className: "prize-carousel" }, prizes.map(({ item, gift }) => {
             const value = isStarPrize(item) ? starPrizeAmount(item) : (gift?.price_stars || 0);
             return React.createElement("div", { className: `prize-tile ${isStarPrize(item) ? "prize-tile-stars" : ""}`, key: item.gift_id },

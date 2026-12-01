@@ -2307,7 +2307,7 @@ function CaseDetail({ c, opening, roulettePrizes, rouletteFastMode, openCount, f
             c.id === "free-case" && freeCaseRemainingMs > 0 && React.createElement("div", { className: "free-case-cooldown" },
                 React.createElement(Clock3, { size: 14 }),
                 React.createElement("b", null, formatCompactCountdown(freeCaseRemainingMs))),
-            c.id !== "free-case" && React.createElement("div", { className: "muted", style: { fontSize: 11, lineHeight: 1.4 } }, "\u041A\u0430\u0436\u0434\u044B\u0439 7-\u0439 \u043A\u0435\u0439\u0441: NFT \u043D\u0435 \u0434\u0435\u0448\u0435\u0432\u043B\u0435 \u0446\u0435\u043D\u044B \u043A\u0435\u0439\u0441\u0430. \u041E\u0441\u0442\u0430\u043B\u044C\u043D\u044B\u0435: NFT \u0434\u0435\u0448\u0435\u0432\u043B\u0435 \u0446\u0435\u043D\u044B \u043A\u0435\u0439\u0441\u0430 \u0438\u043B\u0438 100/300 \u2B50."),
+            c.id !== "free-case" && 
             React.createElement(Button, { kind: "primary", disabled: opening || (c.id === "free-case" && freeCaseRemainingMs > 0), onClick: () => onOpen(c.id === "free-case" ? false : fastMode) }, opening ? "Открываем..." : c.price_stars === 0 ? "Открыть бесплатно" : React.createElement(React.Fragment, null,
                 "\u041E\u0442\u043A\u0440\u044B\u0442\u044C \u0437\u0430 ",
                 React.createElement(CurrencyIcon, null),
