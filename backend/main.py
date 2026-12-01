@@ -33,8 +33,10 @@ ADMIN_IDS = {x.strip() for x in os.getenv("ADMIN_TG_IDS", "").split(",") if x.st
 GIFTS_FILE = BASE / "catalog" / "gifts.json"
 CASES_FILE = BASE / "catalog" / "cases.json"
 
-APP_BUILD = "20261201-deploy-15-pity7"
+APP_BUILD = "20261201-deploy-15-pity7-upgrade"
 CASE_GUARANTEE_EVERY = 7
+UPGRADE_MIN_STARS = 100
+UPGRADE_MAX_STARS = 1000000
 
 app = FastAPI(title="CloudeGift API", version="0.1.0")
 app.add_middleware(
@@ -118,6 +120,12 @@ def init_db():
         CREATE TABLE IF NOT EXISTS upgrade_retry(
           tg_id INTEGER PRIMARY KEY, target_gift_id TEXT NOT NULL, stake_stars INTEGER NOT NULL,
           FOREIGN KEY(tg_id) REFERENCES users(tg_id), FOREIGN KEY(target_gift_id) REFERENCES gifts(id)
+        );
+        CREATE TABLE IF NOT EXISTS upgrade_star_requests(
+          tg_id INTEGER NOT NULL, request_id TEXT NOT NULL, stake INTEGER NOT NULL,
+          target_gift_id TEXT NOT NULL, expected_chance_bp INTEGER NOT NULL,
+          response_json TEXT NOT NULL, created_at TEXT NOT NULL,
+          PRIMARY KEY(tg_id,request_id), FOREIGN KEY(tg_id) REFERENCES users(tg_id)
         );
         CREATE TABLE IF NOT EXISTS inventory(
           id INTEGER PRIMARY KEY AUTOINCREMENT, tg_id INTEGER NOT NULL, gift_id TEXT NOT NULL,
@@ -380,9 +388,14 @@ class PromoBody(BaseModel):
     code: str
 
 class UpgradeBody(BaseModel):
-    inventory_id: int
+    inventory_id: Optional[int] = Field(default=None, gt=0, strict=True)
+    stars: Optional[int] = Field(default=None, ge=UPGRADE_MIN_STARS, le=UPGRADE_MAX_STARS, strict=True)
+    request_id: Optional[str] = Field(default=None, min_length=32, max_length=32, pattern=r"^[0-9a-f]{32}$")
     target_gift_id: str
     expected_chance_bp: int = Field(..., ge=0, le=10000, strict=True)
+
+class InventoryBatchSaleBody(BaseModel):
+    inventory_ids: list[int] = Field(..., min_length=1, max_length=5)
 
 class WithdrawalBody(BaseModel):
     asset_type: str
@@ -935,13 +948,27 @@ def buy_gift(gift_id: str, user=Depends(current_user)):
         log_action(con,user["tg_id"],user["tg_id"],"shop_buy",gift_id)
     return {"ok":True,"balance":new_balance,"gift_id":gift_id,"inventory_id":inventory_id}
 
-def upgrade_parameters(con, tg_id: int, inventory_id: int, target_gift_id: str):
-    source=con.execute("""SELECT i.*,g.price_stars FROM inventory i JOIN gifts g ON g.id=i.gift_id
-      WHERE i.id=? AND i.tg_id=? AND i.status='owned'""",(inventory_id,tg_id)).fetchone()
+def upgrade_parameters(con, tg_id: int, inventory_id: Optional[int], target_gift_id: str, stars: Optional[int] = None):
+    if (inventory_id is None) == (stars is None):
+        raise HTTPException(400,"Выберите ровно один источник ставки")
+    source = None
+    if stars is not None:
+        if not UPGRADE_MIN_STARS <= stars <= UPGRADE_MAX_STARS:
+            raise HTTPException(400,"Ставка звёздами: от 100 до 1 000 000")
+        account = con.execute("SELECT balance FROM users WHERE tg_id=?",(tg_id,)).fetchone()
+        if not account or account["balance"] < stars:
+            raise HTTPException(400,"Недостаточно звёзд")
+        stake = stars
+    else:
+        source=con.execute("""SELECT i.*,g.price_stars FROM inventory i JOIN gifts g ON g.id=i.gift_id
+          WHERE i.id=? AND i.tg_id=? AND i.status='owned'""",(inventory_id,tg_id)).fetchone()
+        if not source or source["gift_id"].startswith("stars-"):
+            raise HTTPException(404,"Предмет не найден")
+        stake = source["price_stars"]
     target=con.execute("SELECT * FROM gifts WHERE id=?",(target_gift_id,)).fetchone()
-    if not source or not target or target["id"].startswith("stars-"):
+    if not target or target["id"].startswith("stars-"):
         raise HTTPException(404,"Предмет не найден")
-    stake, price = source["price_stars"], target["price_stars"]
+    price = target["price_stars"]
     if stake <= 0 or price <= 0 or stake * 4 > price * 3:
         raise HTTPException(400,"Выберите цель с базовым шансом до 75% включительно")
     retry=con.execute("SELECT target_gift_id,stake_stars FROM upgrade_retry WHERE tg_id=?",(tg_id,)).fetchone()
@@ -950,33 +977,84 @@ def upgrade_parameters(con, tg_id: int, inventory_id: int, target_gift_id: str):
     return source,target,chance_bp,guaranteed
 
 @app.get("/api/upgrades/chance")
-def upgrade_chance(inventory_id: int, target_gift_id: str, user=Depends(current_user)):
+def upgrade_chance(inventory_id: Optional[int] = None, target_gift_id: str = "", user=Depends(current_user), stars: Optional[int] = None):
     with connect() as con:
         con.execute("BEGIN")
-        _,_,chance_bp,guaranteed=upgrade_parameters(con,user["tg_id"],inventory_id,target_gift_id)
+        _,_,chance_bp,guaranteed=upgrade_parameters(con,user["tg_id"],inventory_id,target_gift_id,stars)
     return {"chance_bp":chance_bp,"chance":chance_bp/100,"guaranteed":guaranteed}
 
 @app.post("/api/upgrades")
 def upgrade(body: UpgradeBody, user=Depends(current_user)):
+    tg_id=user["tg_id"]
+    is_stars=body.stars is not None
+    if (body.inventory_id is None) == (body.stars is None):
+        raise HTTPException(400,"Выберите ровно один источник ставки")
+    if is_stars and not body.request_id:
+        raise HTTPException(400,"Требуется идентификатор попытки")
+    if not is_stars and body.request_id is not None:
+        raise HTTPException(400,"Идентификатор попытки используется для ставки звёздами")
     with connect() as con:
         con.execute("BEGIN IMMEDIATE")
-        source,target,chance_bp,guaranteed=upgrade_parameters(con,user["tg_id"],body.inventory_id,body.target_gift_id)
+        if is_stars:
+            saved=con.execute("SELECT * FROM upgrade_star_requests WHERE tg_id=? AND request_id=?",(tg_id,body.request_id)).fetchone()
+            if saved:
+                if (saved["stake"],saved["target_gift_id"],saved["expected_chance_bp"])!=(body.stars,body.target_gift_id,body.expected_chance_bp):
+                    raise HTTPException(409,"Идентификатор уже использован для другой ставки")
+                result=json.loads(saved["response_json"])
+                result["balance"]=con.execute("SELECT balance FROM users WHERE tg_id=?",(tg_id,)).fetchone()["balance"]
+                return result
+        source,target,chance_bp,guaranteed=upgrade_parameters(con,tg_id,body.inventory_id,body.target_gift_id,body.stars)
         if body.expected_chance_bp!=chance_bp:
             raise HTTPException(409,"Шанс изменился. Проверьте новый процент перед повторной попыткой.")
+        stake=body.stars if is_stars else source["price_stars"]
+        if is_stars:
+            con.execute("UPDATE users SET balance=balance-? WHERE tg_id=?",(stake,tg_id))
+            con.execute("INSERT INTO transactions(tg_id,type,amount,currency,status,reference,note,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                        (tg_id,"upgrade_stars",-stake,"XTR","completed",body.request_id,target["id"],now()))
         roll=secrets.randbelow(10000); success=roll<chance_bp
         new_inventory_id=None
+        if not is_stars:
+            con.execute("UPDATE inventory SET status=? WHERE id=?",("upgraded" if success else "burned",body.inventory_id))
         if success:
-            con.execute("UPDATE inventory SET status='upgraded' WHERE id=?",(body.inventory_id,))
-            cur=con.execute("INSERT INTO inventory(tg_id,gift_id,acquired_at) VALUES(?,?,?)",(user["tg_id"],target["id"],now()))
+            cur=con.execute("INSERT INTO inventory(tg_id,gift_id,acquired_at) VALUES(?,?,?)",(tg_id,target["id"],now()))
             new_inventory_id=cur.lastrowid
-            con.execute("DELETE FROM upgrade_retry WHERE tg_id=?",(user["tg_id"],))
+            con.execute("DELETE FROM upgrade_retry WHERE tg_id=?",(tg_id,))
         else:
-            con.execute("UPDATE inventory SET status='burned' WHERE id=?",(body.inventory_id,))
             con.execute("""INSERT INTO upgrade_retry(tg_id,target_gift_id,stake_stars) VALUES(?,?,?)
               ON CONFLICT(tg_id) DO UPDATE SET target_gift_id=excluded.target_gift_id,stake_stars=excluded.stake_stars""",
-              (user["tg_id"],target["id"],source["price_stars"]))
-        log_action(con,user["tg_id"],user["tg_id"],"upgrade",f"{source['gift_id']}->{target['id']};chance={chance_bp};roll={roll};success={success};guaranteed={int(guaranteed)}")
-    return {"success":success,"chance":chance_bp/100,"roll":roll,"gift_id":target["id"] if success else None,"inventory_id":new_inventory_id,"guaranteed":guaranteed}
+              (tg_id,target["id"],stake))
+        source_label=f"stars:{stake}" if is_stars else source["gift_id"]
+        log_action(con,tg_id,tg_id,"upgrade",f"{source_label}->{target['id']};chance={chance_bp};roll={roll};success={success};guaranteed={int(guaranteed)}")
+        balance=con.execute("SELECT balance FROM users WHERE tg_id=?",(tg_id,)).fetchone()["balance"]
+        result={"success":success,"chance":chance_bp/100,"roll":roll,"gift_id":target["id"] if success else None,"inventory_id":new_inventory_id,"guaranteed":guaranteed,"balance":balance}
+        if is_stars:
+            con.execute("INSERT INTO upgrade_star_requests(tg_id,request_id,stake,target_gift_id,expected_chance_bp,response_json,created_at) VALUES(?,?,?,?,?,?,?)",
+                        (tg_id,body.request_id,stake,target["id"],chance_bp,json.dumps(result),now()))
+    return result
+
+@app.post("/api/inventory/sell-batch")
+def sell_inventory_batch(body: InventoryBatchSaleBody, user=Depends(current_user)):
+    ids=body.inventory_ids
+    if any(uid<=0 for uid in ids) or len(set(ids))!=len(ids):
+        raise HTTPException(400,"Неверный список подарков")
+    tg_id=user["tg_id"]
+    marks=",".join("?" for _ in ids)
+    with connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        items=con.execute(f"""SELECT i.id,i.gift_id,g.price_stars FROM inventory i JOIN gifts g ON g.id=i.gift_id
+          WHERE i.tg_id=? AND i.status='owned' AND i.id IN ({marks})""",(tg_id,*ids)).fetchall()
+        if len(items)!=len(ids) or any(row["price_stars"]<=0 or row["gift_id"].startswith("stars-") for row in items):
+            raise HTTPException(409,"Один из подарков уже недоступен. Продажа отменена.")
+        total=sum(int(row["price_stars"]) for row in items)
+        for item in items:
+            price=int(item["price_stars"])
+            con.execute("UPDATE inventory SET status='sold' WHERE id=?",(item["id"],))
+            con.execute("INSERT INTO transactions(tg_id,type,amount,currency,status,reference,note,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                        (tg_id,"inventory_sale",price,"XTR","completed",str(item["id"]),item["gift_id"],now()))
+            log_action(con,tg_id,tg_id,"inventory_sale",f"{item['gift_id']}:{price}")
+        con.execute("UPDATE users SET balance=balance+? WHERE tg_id=?",(total,tg_id))
+        balance=con.execute("SELECT balance FROM users WHERE tg_id=?",(tg_id,)).fetchone()["balance"]
+    return {"ok":True,"balance":balance,"sold_for":total,"inventory_ids":ids}
 
 @app.post("/api/inventory/{inventory_id}/sell")
 def sell_inventory(inventory_id: int, user=Depends(current_user)):

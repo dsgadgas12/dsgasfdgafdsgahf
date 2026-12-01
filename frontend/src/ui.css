@@ -1087,3 +1087,19 @@ html.cloude-fullscreen .app-shell > .topbar {
   .topup-sheet .payment-tabs-three > button {font-size:11px;gap:4px;}
   .topup-sheet .quick-amounts button {font-size:10px;padding-inline:1px;}
 }
+
+/* V15: batch sale and Stars upgrade controls. */
+.upgrade-source-tabs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:4px;border-radius:14px;background:#17191d;}
+.upgrade-source-tabs button {display:flex;align-items:center;justify-content:center;gap:7px;min-height:39px;border:0;border-radius:10px;background:transparent;color:#a2aab6;font-size:13px;font-weight:650;}
+.upgrade-source-tabs button.active {background:#303640;color:#fff;}
+.upgrade-stars-card {display:flex;flex-direction:column;justify-content:center;align-items:center;gap:9px;min-width:0;padding:10px 6px;}
+.upgrade-stars-input {display:flex;align-items:center;justify-content:center;gap:5px;width:100%;min-width:0;}
+.upgrade-stars-input .currency-icon {width:23px;height:23px;flex-shrink:0;}
+.upgrade-stars-input input {width:100%;min-width:0;max-width:100px;border:0;border-radius:9px;background:#161a20;color:#fff;padding:9px 5px;text-align:center;font-size:20px;font-weight:750;font-variant-numeric:tabular-nums;}
+.upgrade-stars-card small {font-size:10px;color:#a4aab3;text-align:center;}
+.upgrade-stars-card .upgrade-invalid {color:#ff8585;}
+.batch-sale-actions {display:flex;flex-direction:column;gap:8px;width:100%;}
+.batch-sale-actions .btn {width:100%;}
+.upgrade-source-tabs .currency-icon {width:18px;height:18px;}
+.upgrade-result-star {display:flex;align-items:center;justify-content:center;height:90px;}
+.upgrade-result-star .currency-icon {width:60px;height:60px;}

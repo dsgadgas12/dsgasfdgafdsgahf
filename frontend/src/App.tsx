@@ -16,7 +16,7 @@ type GiftItem = {
   id: string; name: string; price_stars: number;
   image: string | null; rarity: string; image_status: string;
 };
-type CasePrize = { gift_id: string; weight_bp: number };
+type CasePrize = { gift_id: string; weight_bp: number; inventory_id?: number };
 type CaseItem = {
   id: string; name: string; price_stars: number; category: "stars"|"nft";
   theme: string; description: string; banner?: string; items: CasePrize[];
@@ -38,7 +38,7 @@ type CrashState = {
 type OwnedGift = { uid: string; giftId: string; acquiredAt: number };
 type Page = "games"|"leaders"|"shop"|"profile"|"cases"|"case-detail"|"free-case"|"upgrade"|"slots"|"crash"|"mines"|"admin";
 type PaymentMethod = "gram"|"stars"|"gift";
-const UI_BUILD = "20261201-deploy-15-pity7";
+const UI_BUILD = "20261201-deploy-15-pity7-upgrade";
 const NAV_PAGES: Page[] = ["games","leaders","shop","profile","cases"];
 // Store only navigation preferences, never balances, inventory, credentials or payment results.
 function readUiSession():{page:Page;method:PaymentMethod;topup:boolean} {
@@ -359,6 +359,7 @@ export default function App() {
   const [ratingSelection,setRatingSelection]=useState<ProfileRating|null>(null);
   const [modalInventoryUid,setModalInventoryUid]=useState("");
   const [upgradeInitialUid,setUpgradeInitialUid]=useState("");
+  useEffect(()=>{if(page!=="upgrade")setUpgradeInitialUid("");},[page]);
   const [resultGift,setResultGift]=useState<GiftItem|null>(null);
   const [lastWonInventoryUid,setLastWonInventoryUid]=useState("");
   const [resultStars,setResultStars]=useState<number|null>(null);
@@ -622,7 +623,7 @@ export default function App() {
         if(ratingSelection){setRatingSelection(null);return;}
         if(resultGift){setResultGift(null);return;}
         if(resultStars!==null){setResultStars(null);return;}
-        if(batchResults){setBatchResults(null);return;}
+        if(batchResults){if(!actionLock.current)setBatchResults(null);return;}
         if(freeCaseModalOpen){setFreeCaseModalOpen(false);return;}
         if(menuOpen){setMenuOpen(false);menuToggleRef.current?.focus({preventScroll:true});return;}
         goBack();
@@ -719,7 +720,7 @@ export default function App() {
       } else {
         const res:any=await api(`/api/cases/${c.id}/open-batch`,{count});
         setBalance(res.balance);
-        prizes=(res.results||[]).map((result:any)=>({gift_id:result.gift_id,weight_bp:0}));
+        prizes=(res.results||[]).map((result:any)=>({gift_id:result.gift_id,weight_bp:0,inventory_id:result.inventory_id||undefined}));
         let lastUid="";
         (res.results||[]).forEach((result:any)=>{
           if(!String(result.gift_id).startsWith("stars-")&&!result.inventory_id)throw new Error("Сервер не вернул ID выигранного NFT");
@@ -762,6 +763,17 @@ export default function App() {
       notify(`${gift.name} продан за ${fmt(gift.price_stars)} ⭐`);
     } catch(e:any){notify("Не удалось продать подарок: "+e.message);} finally {endAction();}
   }
+  const batchSellable=(batchResults||[]).filter(prize=>!isStarPrize(prize)&&prize.inventory_id&&inventory.some(item=>item.uid===String(prize.inventory_id)));
+  const batchSaleTotal=batchSellable.reduce((total,prize)=>total+(byId.get(prize.gift_id)?.price_stars||0),0);
+  const sellBatchResults=async()=>{
+    if(!token||!batchSellable.length||!batchSaleTotal||!beginAction())return;
+    try{
+      const res=await api<{balance:number;sold_for:number;inventory_ids:number[]}>("/api/inventory/sell-batch",{inventory_ids:batchSellable.map(prize=>prize.inventory_id)});
+      setBalance(res.balance);res.inventory_ids.forEach(id=>removeOwned(String(id)));setBatchResults(null);
+      notify(`Подарки проданы за ${fmt(res.sold_for)} ⭐`);
+    }catch(e:any){notify("Не удалось продать подарки: "+e.message);}
+    finally{endAction();}
+  };
   const startGiftWithdrawal=(uid:string)=>{
     setWithdrawType("gift");setWithdrawInventoryUids([uid]);setWithdrawDestination("");
     setModalGift(null);setModalInventoryUid("");setWithdrawOpen(true);
@@ -901,7 +913,7 @@ export default function App() {
       {page==="shop" && <ShopScreen items={shopItems} search={search} setSearch={setSearch} sort={sort} setSort={setSort} rarity={rarityFilter} setRarity={setRarityFilter} onGift={(g)=>openGiftModal(g)} />}
       {page==="leaders" && <LeadersScreen token={token} photoUrl={photoUrl} onSelect={(row,rank)=>{tap();setLeaderSelection({row,rank});}}/>}
       {page==="profile" && <ProfileScreen token={token} userId={userId} onCases={()=>go("cases")} onLeaders={()=>goRoot("leaders")} name={displayName} photoUrl={photoUrl} balance={balance} inventory={inventory} onTopup={showTopup} onWithdraw={startStarsWithdrawal} onGift={(g,uid)=>openGiftModal(g,uid)} onAdmin={()=>go("admin")} isAdmin={adminAllowed} onRating={rating=>{tap();setRatingSelection(rating);}}/> }
-      {page==="upgrade" && <UpgradeScreen inventory={inventory} initialUid={upgradeInitialUid} token={token} onBack={goBack} onRemove={removeOwned} onAdd={addOwned} onToast={notify} onBusy={setGameBusy}/>}
+      {page==="upgrade" && <UpgradeScreen inventory={inventory} balance={balance} onBalance={setBalance} initialUid={upgradeInitialUid} token={token} onBack={goBack} onRemove={removeOwned} onAdd={addOwned} onToast={notify} onBusy={setGameBusy}/>}
       {page==="slots" && <SlotsScreen balance={balance} setBalance={setBalance} token={token} onToast={notify} onPrize={addOwned} onBusy={setGameBusy}/>}
       {page==="mines" && <MinesScreen balance={balance} setBalance={setBalance} token={token} onToast={notify}/>}
       {page==="admin" && <AdminScreen onBack={goBack} token={token} onToast={notify} ownId={userId} onRefresh={refreshAccount} />}
@@ -974,7 +986,7 @@ export default function App() {
           <Button onClick={()=>setResultStars(null)}>Отлично</Button>
         </div>
       </Modal>}
-      {batchResults && <Modal key="batch-result" onClose={()=>setBatchResults(null)}>
+      {batchResults && <Modal key="batch-result" onClose={()=>{if(!actionLock.current)setBatchResults(null);}}>
         <div className="result-modal batch-result-modal">
           <div className="result-label"><Sparkles size={16}/> Результаты открытия</div>
           <h2>Выпало подарков: {batchResults.length}</h2>
@@ -990,7 +1002,10 @@ export default function App() {
             })}
           </div>
           <p className="modal-hint">Выигрыши добавлены в баланс и инвентарь</p>
-          <Button onClick={()=>setBatchResults(null)}>Забрать</Button>
+          <div className="batch-sale-actions">
+            {batchSaleTotal>0&&<Button kind="white" disabled={actionBusy} onClick={sellBatchResults}>{actionBusy?"Продажа…":`Продать всё за ${fmt(batchSaleTotal)} ⭐`}</Button>}
+            <Button disabled={actionBusy} onClick={()=>setBatchResults(null)}>Забрать</Button>
+          </div>
         </div>
       </Modal>}
 
@@ -1734,9 +1749,23 @@ function ProfileScreen({ token, userId, name, photoUrl, balance, inventory, onTo
   </div>;
 }
 
-function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast,onBusy}:{inventory:OwnedGift[];initialUid:string;token:string;onBack:()=>void;onRemove:(uid:string)=>void;onAdd:(id:string,uid:string)=>void;onToast:(s:string)=>void;onBusy:(busy:boolean)=>void}) {
+// Angle zero is 12 o'clock. The success arc is centered on 6 o'clock.
+function upgradeArcGeometry(chance:number) {
+  const span=Math.max(0,Math.min(360,chance*3.6));
+  const circumference=2*Math.PI*119;
+  const length=circumference*span/360;
+  return {span,start:(180-span/2+360)%360,dashArray:`${length} ${Math.max(0,circumference-length)}`,dashOffset:length/2};
+}
+function upgradeStopDegrees(chance:number,success:boolean):number {
+  const arc=upgradeArcGeometry(chance);
+  return (arc.start+(success?arc.span/2:arc.span+(360-arc.span)/2))%360;
+}
+function UpgradeScreen({inventory,balance,onBalance,initialUid,token,onBack,onRemove,onAdd,onToast,onBusy}:{inventory:OwnedGift[];balance:number;onBalance:(value:number)=>void;initialUid:string;token:string;onBack:()=>void;onRemove:(uid:string)=>void;onAdd:(id:string,uid:string)=>void;onToast:(s:string)=>void;onBusy:(busy:boolean)=>void}) {
   const {gifts,byId}=React.useContext(CatalogContext);
-  const [sourceUid,setSourceUid]=useState(initialUid||inventory[0]?.uid||"");
+  // An explicit choice from a gift's details is allowed; never choose the first item automatically.
+  const [sourceUid,setSourceUid]=useState(initialUid||"");
+  const [sourceMode,setSourceMode]=useState<"gift"|"stars">("gift");
+  const [starAmount,setStarAmount]=useState("100");
   const [targetId,setTargetId]=useState("");
   const [picker,setPicker]=useState<"source"|"target"|null>(null);
   const [spinning,setSpinning]=useState(false);
@@ -1744,52 +1773,58 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
   const wheelRotation=useRef(0);
   const reduced=useReducedMotion();
   const running=useRef(false);
-
+  const requestRef=useRef<{key:string;id:string;chanceBp:number}|null>(null);
   const [displayChance,setDisplayChance]=useState<number|null>(null);
   const [settled,setSettled]=useState<"success"|"failure"|null>(null);
-  const [outcome,setOutcome]=useState<{success:boolean;source:GiftItem;target:GiftItem;chance:number}|null>(null);
-  useEffect(()=>{if(initialUid){setSourceUid(initialUid);setTargetId("");}},[initialUid]);
+  const [outcome,setOutcome]=useState<{success:boolean;source?:GiftItem;stars?:number;target:GiftItem;chance:number;uid?:string}|null>(null);
   const source=inventory.find(x=>x.uid===sourceUid);
-  const sourceGift=source?byId.get(source.giftId):undefined;
-  const targets=gifts.filter(g=>sourceGift&&sourceGift.price_stars>0&&g.price_stars*3>=sourceGift.price_stars*4).sort((a,b)=>a.price_stars-b.price_stars);
+  const sourceGift=sourceMode==="gift"&&source?byId.get(source.giftId):undefined;
+  const stars=Number(starAmount);
+  const starValid=sourceMode==="stars"&&/^\d+$/.test(starAmount)&&Number.isSafeInteger(stars)&&stars>=100&&stars<=1000000&&stars<=balance;
+  const stake=sourceMode==="stars"?(starValid?stars:0):(sourceGift?.price_stars||0);
+  const targets=useMemo(()=>gifts.filter(g=>stake>0&&!g.id.startsWith("stars-")&&g.price_stars*3>=stake*4).sort((a,b)=>a.price_stars-b.price_stars),[gifts,stake]);
   const target=targets.find(g=>g.id===targetId);
   const [preview,setPreview]=useState<{key:string;chance_bp:number}|null>(null);
   const [previewVersion,setPreviewVersion]=useState(0);
-  const previewKey=source&&sourceGift&&target?`${source.uid}:${target.id}:${sourceGift.price_stars}:${target.price_stars}`:"";
+  const previewKey=stake&&target?`${sourceMode}:${sourceMode==="stars"?stake:source?.uid}:${target.id}:${stake}:${target.price_stars}`:"";
   useEffect(()=>{
     let active=true;
     setPreview(null);
-    if(token&&source&&target&&previewKey&&!spinning){
-      api<{chance_bp:number}>(`/api/upgrades/chance?inventory_id=${encodeURIComponent(source.uid)}&target_gift_id=${encodeURIComponent(target.id)}`)
+    if(token&&previewKey&&target&&!spinning&&!outcome){
+      const input=sourceMode==="stars"?`stars=${stake}`:`inventory_id=${encodeURIComponent(source!.uid)}`;
+      api<{chance_bp:number}>(`/api/upgrades/chance?${input}&target_gift_id=${encodeURIComponent(target.id)}`)
         .then(result=>{if(active)setPreview({key:previewKey,chance_bp:result.chance_bp});})
         .catch(()=>{if(active)setPreview(null);});
     }
     return()=>{active=false;};
-  },[token,previewKey,previewVersion,spinning]);
+  },[token,previewKey,previewVersion,spinning,outcome]);
   const ready=!!preview&&preview.key===previewKey;
   const chance=ready?preview!.chance_bp/100:0;
+  const resetSelection=()=>{setDisplayChance(null);setSettled(null);};
+  const changeMode=(mode:"gift"|"stars")=>{if(spinning||mode===sourceMode)return;setSourceMode(mode);setSourceUid("");setTargetId("");resetSelection();};
   const quickTarget=(mult:number)=>{
-    if(!sourceGift)return;
-    const next=targets.find(g=>g.price_stars>=sourceGift.price_stars*mult);
-    if(next){setDisplayChance(null);setSettled(null);setTargetId(next.id);}else onToast("В каталоге нет цели с таким множителем");
+    if(!stake)return;
+    const next=targets.find(g=>g.price_stars>=stake*mult);
+    if(next){resetSelection();setTargetId(next.id);}else onToast("В каталоге нет цели с таким множителем");
   };
   const run=async()=>{
-    if(!source||!sourceGift||!target){onToast("Выбери исходный и целевой подарок");return;}
-    if(running.current)return;
+    if(!stake||!target){onToast("Выбери ставку и целевой подарок");return;}
+    if(running.current||outcome)return;
     if(!ready||!preview){setPreviewVersion(v=>v+1);onToast("Проверяем шанс апгрейда");return;}
+    const isStars=sourceMode==="stars";
+    if(!token||(!isStars&&(!source||!sourceGift||!/^\d+$/.test(source.uid)))){onToast("Открой бота заново через Telegram");return;}
+    const requestKey=`${stake}:${target.id}`;
+    if(isStars&&requestRef.current?.key!==requestKey){requestRef.current={key:requestKey,id:Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join(""),chanceBp:preview.chance_bp};}
+    const request=isStars?requestRef.current:null;
     running.current=true;onBusy(true);setPreview(null);setDisplayChance(chance);setSpinning(true);setSettled(null);setOutcome(null);tap();
     try {
-      let success:boolean;
-      let finalChance=chance;
-      let newInventoryId:string|undefined;
-      if(!token || !/^\d+$/.test(source.uid))throw new Error("Открой бота заново и выбери подарок из инвентаря");
-      const result:any=await api("/api/upgrades",{inventory_id:Number(source.uid),target_gift_id:target.id,expected_chance_bp:preview.chance_bp});
-      success=!!result.success;
-      finalChance=result.chance;
-      newInventoryId=result.inventory_id?String(result.inventory_id):undefined;
+      const result=await api<{success:boolean;chance:number;inventory_id:number|null;balance:number}>("/api/upgrades",{...(isStars?{stars:stake,request_id:request!.id}:{inventory_id:Number(source!.uid)}),target_gift_id:target.id,expected_chance_bp:request?.chanceBp??preview.chance_bp});
+      if(isStars)requestRef.current=null;
+      const success=!!result.success,finalChance=result.chance;
+      const newInventoryId=result.inventory_id?String(result.inventory_id):undefined;
+      if(success&&!newInventoryId)throw new Error("Сервер не вернул ID улучшенного подарка");
       setDisplayChance(finalChance);
-      const greenDegrees=Math.max(0,Math.min(360,finalChance*3.6));
-      const stopDegrees=success?greenDegrees/2:greenDegrees+(360-greenDegrees)/2;
+      const stopDegrees=upgradeStopDegrees(finalChance,success);
       const from=wheelRotation.current;
       const end=from+360*6+((stopDegrees-(from%360)+360)%360);
       const duration=reduced?0:4200;
@@ -1800,66 +1835,69 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
         if(rotor.current)rotor.current.style.transform=`rotate(${rotation}deg)`;
       });
       setSettled(success?"success":"failure");
-      onRemove(source.uid);
-      if(success){
-        if(!newInventoryId)throw new Error("Сервер не вернул ID улучшенного подарка");
-        onAdd(target.id,newInventoryId);
-      }
-      setOutcome({success,source:sourceGift,target,chance:finalChance});
+      if(!isStars&&source)onRemove(source.uid);
+      if(success&&newInventoryId)onAdd(target.id,newInventoryId);
+      if(isStars)onBalance(result.balance);
+      setOutcome({success,source:sourceGift,stars:isStars?stake:undefined,target,chance:finalChance,uid:newInventoryId});
       tap();
     } catch(e:any) {
-      setDisplayChance(null);setSettled(null);onToast("Апгрейд не выполнен: "+e.message);
+      // A stale quote was rejected before debit. A transport failure retains the request ID for safe replay.
+      if(isStars&&String(e.message).startsWith("Шанс изменился"))requestRef.current=null;
+      resetSelection();onToast("Апгрейд не выполнен: "+e.message);
     } finally {running.current=false;onBusy(false);setSpinning(false);setPreviewVersion(v=>v+1);}
   };
-  const clearResult=()=>{setOutcome(null);setDisplayChance(null);setSettled(null);setTargetId("");setSourceUid(inventory[0]?.uid||"");};
-  const resetSelection=()=>{setDisplayChance(null);setSettled(null);};
+  const clearResult=()=>{
+    const won=outcome?.success?outcome.uid:undefined;
+    setOutcome(null);resetSelection();setTargetId("");setSourceMode("gift");setSourceUid(won||"");
+  };
   const shownChance=displayChance??chance;
+  const greenArc=upgradeArcGeometry(shownChance);
   const chanceLabel=shownChance>0&&shownChance<.01?"< 0,01":Number(shownChance.toFixed(2)).toLocaleString("ru-RU");
   const showChance=displayChance!==null||!!(target&&ready);
+  const selectable=picker==="source"?inventory.map(x=>({id:x.uid,gift:byId.get(x.giftId)})).filter((x):x is {id:string;gift:GiftItem}=>!!x.gift):targets.map(g=>({id:g.id,gift:g}));
   return <div className="page-stack upgrade-page">
-    <div className="page-title"><h1>Апгрейдер</h1><p>Обычный шанс до 75%. После неудачи повтор с той же целью и стоимостью исходного подарка гарантирован (100%). При неудаче подарок сгорает.</p></div>
+    <div className="page-title"><h1>Апгрейдер</h1><p>Обычный шанс до 75%. После неудачи повтор с той же целью и стоимостью ставки гарантирован (100%). При неудаче ставка теряется.</p></div>
     <div className={`precision-wheel ${spinning?"is-spinning":""} ${settled?`is-${settled}`:""}`} aria-label={`Шанс улучшения ${chanceLabel}%`}>
       <svg className="precision-dial" viewBox="0 0 300 300" aria-hidden="true">
         <circle cx="150" cy="150" r="145" fill="none" stroke="#ffffff08"/>
         {Array.from({length:60},(_,i)=><line key={i} x1="150" y1="10" x2="150" y2={i%5===0?19:15} transform={`rotate(${i*6} 150 150)`} stroke={i%5===0?"#747f90":"#38404b"} strokeWidth={i%5===0?1.5:1}/>)}
         <circle cx="150" cy="150" r="119" fill="none" stroke="#2a313b" strokeWidth="13"/>
-        <motion.circle cx="150" cy="150" r="119" fill="none" stroke="#64d4b3" strokeWidth="13" pathLength="100" strokeDasharray="100" transform="rotate(-90 150 150)" animate={{strokeDashoffset:100-shownChance}} transition={{duration:.5,ease:[.22,1,.36,1]}}/>
+        <g transform="rotate(90 150 150)"><motion.circle cx="150" cy="150" r="119" fill="none" stroke="#64d4b3" strokeWidth="13" strokeLinecap="butt" initial={false} animate={{strokeDasharray:greenArc.dashArray,strokeDashoffset:greenArc.dashOffset}} transition={{duration:reduced?0:.5,ease:[.22,1,.36,1]}}/></g>
         <circle cx="150" cy="150" r="100" fill="#1a1e24" stroke="#ffffff0a"/>
       </svg>
       <div ref={rotor} className="precision-rotor"><div className="precision-needle"/></div>
-      <div className="precision-center"><span>{spinning?"АПГРЕЙД":"ШАНС УСПЕХА"}</span><strong>{showChance?chanceLabel:"—"}<small>{showChance?"%":""}</small></strong><p>{settled?settled==="success"?"Готово":"Не в этот раз":spinning?"Улучшение подарка":sourceGift&&target?`×${(target.price_stars/sourceGift.price_stars).toFixed(2)}`:"Выберите подарки"}</p></div>
+      <div className="precision-center"><span>{spinning?"АПГРЕЙД":"ШАНС УСПЕХА"}</span><strong>{showChance?chanceLabel:"—"}<small>{showChance?"%":""}</small></strong><p>{settled?settled==="success"?"Готово":"Не в этот раз":spinning?"Улучшение подарка":stake&&target?`×${(target.price_stars/stake).toFixed(2)}`:"Выберите ставку"}</p></div>
     </div>
     <div className="upgrade-legend"><span><i/>Успех</span><span><i/>Неудача</span></div>
+    <div className="upgrade-source-tabs" role="group" aria-label="Источник ставки">
+      <button type="button" className={sourceMode==="gift"?"active":""} aria-pressed={sourceMode==="gift"} disabled={spinning} onClick={()=>changeMode("gift")}><Gift size={16}/> NFT</button>
+      <button type="button" className={sourceMode==="stars"?"active":""} aria-pressed={sourceMode==="stars"} disabled={spinning} onClick={()=>changeMode("stars")}><CurrencyIcon/> Звёзды</button>
+    </div>
     <div className="upgrade-picks">
-      <button className="pick-card pick-card-button" disabled={spinning} onClick={()=>setPicker("source")}>
+      {sourceMode==="gift"?<button className="pick-card pick-card-button" disabled={spinning} onClick={()=>setPicker("source")}>
         <span>Твой подарок</span>
         {sourceGift?<><GiftImage gift={sourceGift}/><b>{sourceGift.name}</b><StarPrice value={sourceGift.price_stars}/></>:<div className="pick-empty"><Plus size={22}/><b>Выбрать</b></div>}
-      </button>
+      </button>:<div className="pick-card upgrade-stars-card"><span>Ставка звёздами</span><div className="upgrade-stars-input"><CurrencyIcon/><input aria-label="Ставка звёздами" inputMode="numeric" value={starAmount} maxLength={7} disabled={spinning} onChange={e=>{setStarAmount(e.target.value.replace(/[^0-9]/g,""));setTargetId("");resetSelection();}}/></div><small>От 100 ⭐</small><small className={!starValid?"upgrade-invalid":""}>{stars>balance?"Недостаточно звёзд":`Баланс: ${fmt(balance)}`}</small></div>}
       <ArrowRight className="pick-arrow"/>
-      <button className="pick-card pick-card-button" disabled={spinning||!sourceGift} onClick={()=>setPicker("target")}>
+      <button className="pick-card pick-card-button" disabled={spinning||!stake} onClick={()=>setPicker("target")}>
         <span>Хочу получить</span>
         {target?<><GiftImage gift={target}/><b>{target.name}</b><StarPrice value={target.price_stars}/></>:<div className="pick-empty"><Plus size={22}/><b>Выбрать цель</b></div>}
       </button>
     </div>
-    <div className="upgrade-quick"><span>Быстрый выбор цели</span><div>{[2,3,4,10].map(x=><button key={x} disabled={spinning||!sourceGift||!targets.some(g=>g.price_stars>=sourceGift.price_stars*x)} onClick={()=>quickTarget(x)}>x{x}</button>)}</div></div>
-    <Button disabled={spinning||!sourceGift||!target||!ready} onClick={run}>{spinning?"Идёт апгрейд…":"Улучшить подарок"}</Button>
-    {target&&!ready&&!spinning&&<button type="button" className="text-action" onClick={()=>setPreviewVersion(v=>v+1)}>Обновить шанс</button>}
-    {!inventory.length&&<div className="empty-state"><Gift size={28}/><b>Инвентарь пуст</b><span>Сначала открой кейс или получи подарок в магазине</span></div>}
+    <div className="upgrade-quick"><span>Быстрый выбор цели</span><div>{[2,3,4,10].map(x=><button key={x} disabled={spinning||!stake||!targets.some(g=>g.price_stars>=stake*x)} onClick={()=>quickTarget(x)}>x{x}</button>)}</div></div>
+    <Button disabled={spinning||!stake||!target||!ready||!!outcome} onClick={run}>{spinning?"Идёт апгрейд…":sourceMode==="stars"&&stake?`Улучшить за ${fmt(stake)} ⭐`:"Улучшить подарок"}</Button>
+    {target&&!ready&&!spinning&&!outcome&&<button type="button" className="text-action" onClick={()=>setPreviewVersion(v=>v+1)}>Обновить шанс</button>}
+    {sourceMode==="gift"&&!inventory.length&&<div className="empty-state"><Gift size={28}/><b>Инвентарь пуст</b><span>Выбери ставку звёздами или получи подарок</span></div>}
     <AnimatePresence>
       {picker && <Modal onClose={()=>setPicker(null)}>
         <div className="upgrade-picker">
           <div className="modal-heading">{picker==="source"?"Выбери свой подарок":"Выбери цель"}</div>
           <div className="upgrade-picker-grid">
-            {(picker==="source"?inventory.map(x=>({uid:x.uid,gift:byId.get(x.giftId)})).filter(x=>x.gift).map(x=>({id:x.uid,gift:x.gift!})):
-              targets.map(g=>({id:g.id,gift:g}))).map(({id,gift})=><button key={id} className={`upgrade-picker-item ${picker==="source"&&sourceUid===id||picker==="target"&&targetId===id?"selected":""}`} onClick={()=>{
-                resetSelection();if(picker==="source"){setSourceUid(id);setTargetId("");}
-                else setTargetId(id);
-                setPicker(null);
-              }}>
-                <GiftImage gift={gift}/><b>{gift.name}</b><StarPrice value={gift.price_stars}/>
-              </button>)}
+            {selectable.map(({id,gift})=><button key={id} className={`upgrade-picker-item ${picker==="source"&&sourceUid===id||picker==="target"&&targetId===id?"selected":""}`} onClick={()=>{
+                resetSelection();if(picker==="source"){setSourceUid(id);setTargetId("");}else setTargetId(id);setPicker(null);
+              }}><GiftImage gift={gift}/><b>{gift.name}</b><StarPrice value={gift.price_stars}/></button>)}
           </div>
-          {picker==="target"&&!targets.length&&<div className="empty-state">Для этого подарка в каталоге нет цели с шансом до 75%. Выбери другой исходный подарок.</div>}
+          {picker==="target"&&!targets.length&&<div className="empty-state">Для этой ставки нет цели с базовым шансом до 75%. Выбери другую ставку.</div>}
           {picker==="source"&&!inventory.length&&<div className="empty-state">В инвентаре пока нет подарков</div>}
         </div>
       </Modal>}
@@ -1867,17 +1905,17 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
         <div className={`upgrade-result ${outcome.success?"success":"failure"}`}>
           {outcome.success&&<ConfettiBurst/>}
           {outcome.success?<CheckCircle2 size={48}/>:<XCircle size={48}/>}
-          <h2>{outcome.success?"Апгрейд успешен!":"Подарок сгорел"}</h2>
+          <h2>{outcome.success?"Апгрейд успешен!":outcome.stars!==undefined?"Ставка проиграна":"Подарок сгорел"}</h2>
           <div className="upgrade-result-gifts">
-            <div><GiftImage gift={outcome.source}/><small>{outcome.source.name}</small></div>
+            <div>{outcome.source?<><GiftImage gift={outcome.source}/><small>{outcome.source.name}</small></>:<><div className="upgrade-result-star"><CurrencyIcon/></div><small>{fmt(outcome.stars||0)} ⭐</small></>}</div>
             <ArrowRight/>
             <div className={!outcome.success?"burning-gift":""}>
-              <GiftImage gift={outcome.success?outcome.target:outcome.source}/>
-              <small>{outcome.success?outcome.target.name:"Подарок сгорел"}</small>
+              <GiftImage gift={outcome.success?outcome.target:(outcome.source||outcome.target)}/>
+              <small>{outcome.success?outcome.target.name:outcome.stars!==undefined?"Не получен":"Подарок сгорел"}</small>
               {!outcome.success&&<span className="burning-embers">✦　·　✦　·　✦</span>}
             </div>
           </div>
-          <p className={!outcome.success?"burning-caption":""}>{outcome.success?`Новый подарок добавлен в инвентарь · шанс ${Math.round(outcome.chance*100)/100}%`:`Шанс был ${Math.round(outcome.chance*100)/100}%. Исходный подарок сгорел.`}</p>
+          <p className={!outcome.success?"burning-caption":""}>{outcome.success?`Новый подарок добавлен в инвентарь · шанс ${Math.round(outcome.chance*100)/100}%`:`Шанс был ${Math.round(outcome.chance*100)/100}%. ${outcome.stars!==undefined?"Звёзды списаны.":"Исходный подарок сгорел."}`}</p>
           <Button onClick={clearResult}>Продолжить</Button>
         </div>
       </Modal>}
