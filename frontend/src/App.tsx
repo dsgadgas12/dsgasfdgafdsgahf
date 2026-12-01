@@ -38,7 +38,7 @@ type CrashState = {
 type OwnedGift = { uid: string; giftId: string; acquiredAt: number };
 type Page = "games"|"leaders"|"shop"|"profile"|"cases"|"case-detail"|"free-case"|"upgrade"|"slots"|"crash"|"mines"|"admin";
 type PaymentMethod = "gram"|"stars"|"gift";
-const UI_BUILD = "20261201-deploy-15-pity7-upgrade-clean-audio";
+const UI_BUILD = "20261201-deploy-15-pity7-ui-fix";
 const NAV_PAGES: Page[] = ["games","leaders","shop","profile","cases"];
 // Store only navigation preferences, never balances, inventory, credentials or payment results.
 function readUiSession():{page:Page;method:PaymentMethod;topup:boolean} {
@@ -1463,7 +1463,10 @@ function CaseDetail({c,opening,roulettePrizes,rouletteFastMode,openCount,fastMod
     </div>
     <div className="case-open-footer">
       {c.id==="free-case" && freeCaseRemainingMs>0 && <div className="free-case-cooldown"><Clock3 size={14}/><b>{formatCompactCountdown(freeCaseRemainingMs)}</b></div>}
-      {c.id!=="free-case"&&<div className="muted" style={{fontSize:11,lineHeight:1.4}}>Каждый 7-й кейс: NFT не дешевле цены кейса. Остальные: NFT дешевле цены кейса или 100/300 ⭐.</div>}
+      {c.id!=="free-case"&&<details className="muted" key={c.id} style={{fontSize:11,lineHeight:1.4}}>
+        <summary style={{cursor:"pointer"}}>Условия выпадения</summary>
+        <div style={{paddingTop:6}}>Каждое 7-е платное открытие этого кейса на аккаунте: NFT не дешевле цены кейса. В остальных открытиях: NFT дешевле цены кейса или 100/300 ⭐. Приз выбирается по весам внутри соответствующей группы.</div>
+      </details>}
       <Button kind="primary" disabled={opening||(c.id==="free-case"&&freeCaseRemainingMs>0)} onClick={()=>onOpen(c.id==="free-case"?false:fastMode)}>
         {opening?"Открываем...":c.price_stars===0?"Открыть бесплатно":<>Открыть за <CurrencyIcon/> {fmt(totalCost)}</>}
       </Button>
@@ -1914,21 +1917,24 @@ function UpgradeScreen({inventory,balance,onBalance,initialUid,token,onBack,onRe
   const stake=sourceMode==="stars"?(starValid?stars:0):(sourceGift?.price_stars||0);
   const targets=useMemo(()=>gifts.filter(g=>stake>0&&!g.id.startsWith("stars-")&&g.price_stars*3>=stake*4).sort((a,b)=>a.price_stars-b.price_stars),[gifts,stake]);
   const target=targets.find(g=>g.id===targetId);
-  const [preview,setPreview]=useState<{key:string;chance_bp:number}|null>(null);
+  const [preview,setPreview]=useState<{key:string;version:number;chance_bp:number}|null>(null);
+  const [previewError,setPreviewError]=useState<{key:string;version:number}|null>(null);
   const [previewVersion,setPreviewVersion]=useState(0);
   const previewKey=stake&&target?`${sourceMode}:${sourceMode==="stars"?stake:source?.uid}:${target.id}:${stake}:${target.price_stars}`:"";
   useEffect(()=>{
     let active=true;
     setPreview(null);
+    setPreviewError(null);
     if(token&&previewKey&&target&&!spinning&&!outcome){
       const input=sourceMode==="stars"?`stars=${stake}`:`inventory_id=${encodeURIComponent(source!.uid)}`;
       api<{chance_bp:number}>(`/api/upgrades/chance?${input}&target_gift_id=${encodeURIComponent(target.id)}`)
-        .then(result=>{if(active)setPreview({key:previewKey,chance_bp:result.chance_bp});})
-        .catch(()=>{if(active)setPreview(null);});
+        .then(result=>{if(active)setPreview({key:previewKey,version:previewVersion,chance_bp:result.chance_bp});})
+        .catch(()=>{if(active)setPreviewError({key:previewKey,version:previewVersion});});
     }
     return()=>{active=false;};
   },[token,previewKey,previewVersion,spinning,outcome]);
-  const ready=!!preview&&preview.key===previewKey;
+  const ready=!!preview&&preview.key===previewKey&&preview.version===previewVersion;
+  const previewFailed=!!previewError&&previewError.key===previewKey&&previewError.version===previewVersion&&!ready;
   const chance=ready?preview!.chance_bp/100:0;
   const resetSelection=()=>{setDisplayChance(null);setSettled(null);};
   const changeMode=(mode:"gift"|"stars")=>{if(spinning||mode===sourceMode)return;setSourceMode(mode);setSourceUid("");setTargetId("");resetSelection();};
@@ -2025,8 +2031,7 @@ function UpgradeScreen({inventory,balance,onBalance,initialUid,token,onBack,onRe
     </div>
     <div className="upgrade-quick"><span>Быстрый выбор цели</span><div>{[2,3,4,10].map(x=><button key={x} disabled={spinning||!stake||!targets.some(g=>g.price_stars>=stake*x)} onClick={()=>quickTarget(x)}>x{x}</button>)}</div></div>
     <div className="muted" style={{fontSize:11,lineHeight:1.4}}>При проигрыше ставка теряется. Повтор после неудачи с той же целью и стоимостью ставки: 100%.</div>
-    <Button disabled={spinning||!stake||!target||!ready||!!outcome} onClick={run}>{spinning?"Идёт апгрейд…":sourceMode==="stars"&&stake?`Улучшить за ${fmt(stake)} ⭐`:"Улучшить подарок"}</Button>
-    {target&&!ready&&!spinning&&!outcome&&<button type="button" className="text-action" onClick={()=>setPreviewVersion(v=>v+1)}>Обновить шанс</button>}
+    <Button disabled={spinning||!stake||!target||(!ready&&!previewFailed)||!!outcome} onClick={previewFailed?()=>setPreviewVersion(v=>v+1):run}>{spinning?"Идёт апгрейд…":previewFailed?"Повторить проверку":sourceMode==="stars"&&stake?`Улучшить за ${fmt(stake)} ⭐`:"Улучшить подарок"}</Button>
     {sourceMode==="gift"&&!inventory.length&&<div className="empty-state"><Gift size={28}/><b>Инвентарь пуст</b><span>Выбери ставку звёздами или получи подарок</span></div>}
     <AnimatePresence>
       {picker && <Modal onClose={()=>setPicker(null)}>

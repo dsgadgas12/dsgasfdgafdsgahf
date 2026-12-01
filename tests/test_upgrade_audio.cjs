@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const root=path.join(__dirname,'..');
 const html=fs.readFileSync(path.join(root,'webapp/index.html'),'utf8');
 const name=html.match(/src="\/assets\/(index-[^"/]+\.js)"/)[1];
-assert.equal(name,'index-v15-pity7-upgrade-clean-audio.js');
+assert.equal(name,'index-v15-pity7-ui-fix.js');
 const bundle=fs.readFileSync(path.join(root,'webapp/assets',name),'utf8');
 const a=bundle.indexOf('const UPGRADE_SOUND_KEY'),b=bundle.indexOf('// Angle zero is 12',a);
 assert(a>=0&&b>a);
