@@ -38,7 +38,7 @@ type CrashState = {
 type OwnedGift = { uid: string; giftId: string; acquiredAt: number };
 type Page = "games"|"leaders"|"shop"|"profile"|"cases"|"case-detail"|"free-case"|"upgrade"|"slots"|"crash"|"mines"|"admin";
 type PaymentMethod = "gram"|"stars"|"gift";
-const UI_BUILD = "20261201-deploy-15-pity7-upgrade";
+const UI_BUILD = "20261201-deploy-15-pity7-roulette-result-sound";
 const NAV_PAGES: Page[] = ["games","leaders","shop","profile","cases"];
 // Store only navigation preferences, never balances, inventory, credentials or payment results.
 function readUiSession():{page:Page;method:PaymentMethod;topup:boolean} {
@@ -155,7 +155,159 @@ function ConfettiBurst() {
 function StarPrice({value}:{value:number}) {
   return <span className="star-price"><CurrencyIcon/>{fmt(value)}</span>;
 }
-function CaseRoulette({c,selected,fast,onComplete}:{c:CaseItem;selected:CasePrize[];fast:boolean;onComplete:()=>void}) {
+// Audio is only unlocked from an explicit click. It never affects a draw or its result.
+const CASE_SOUND_KEY="cg_case_sound_v1";
+function readCaseSound():boolean {
+  try{return localStorage.getItem(CASE_SOUND_KEY)!=="off";}catch{return true;}
+}
+function caseReelTile(x:unknown,stride:number,stopIndex:number):number {
+  return typeof x==="number"&&Number.isFinite(x)?Math.max(0,Math.min(stopIndex,Math.floor(-x/stride+.5))):0;
+}
+type ReelResultSound="win"|"loss"|"even";
+// Classify the actual batch, not the animation or the mere presence of a gift.
+function caseResultSound(c:CaseItem,prizes:CasePrize[],byId:Map<string,GiftItem>):ReelResultSound {
+  if(!prizes.length)return "even";
+  let value=0;
+  for(const prize of prizes){
+    const amount=isStarPrize(prize)?starPrizeAmount(prize):byId.get(prize.gift_id)?.price_stars;
+    if(typeof amount!=="number"||!Number.isFinite(amount)||amount<0)return "even";
+    value+=amount;
+  }
+  const cost=c.price_stars*prizes.length;
+  return value>cost?"win":value<cost?"loss":"even";
+}
+type ReelVoice={source:AudioScheduledSourceNode;nodes:AudioNode[]};
+class CaseReelAudio {
+  private context:AudioContext|null=null;
+  private noise:AudioBuffer|null=null;
+  private reel:{voice:ReelVoice;filter:BiquadFilterNode;gain:GainNode}|null=null;
+  private tick:ReelVoice|null=null;
+  private notes=new Set<ReelVoice>();
+  private lastTick=-Infinity;
+  private lastSpinUpdate=-Infinity;
+  constructor(private enabled:boolean){}
+  setEnabled(value:boolean){this.enabled=value;if(!value)this.stop();}
+  unlock(){
+    if(!this.enabled)return;
+    try{
+      const Audio=window.AudioContext||(window as Window & {webkitAudioContext?:typeof AudioContext}).webkitAudioContext;
+      if(!Audio)return;
+      if(!this.context||this.context.state==="closed"){
+        this.stop();
+        this.context=new Audio();
+        this.noise=null;
+        this.lastTick=-Infinity;
+      }
+      if(this.context.state!=="running")void this.context.resume().catch(()=>{});
+    }catch{/* Sound is optional. */}
+  }
+  private active(){
+    return this.enabled&&this.context?.state==="running"&&!document.hidden?this.context:null;
+  }
+  private release(voice:ReelVoice|null){
+    if(!voice)return;
+    voice.source.onended=null;
+    try{voice.source.stop();}catch{}
+    for(const node of voice.nodes){try{node.disconnect();}catch{}}
+  }
+  stop(){
+    this.release(this.reel?.voice||null);this.reel=null;
+    this.release(this.tick);this.tick=null;
+    for(const voice of this.notes)this.release(voice);
+    this.notes.clear();
+    this.lastSpinUpdate=-Infinity;
+    this.lastTick=-Infinity;
+  }
+  // A continuous, soft mechanical rolling sound. Its pitch and level follow reel progress.
+  spin(progress:number){
+    const context=this.active();
+    if(!context||!Number.isFinite(progress))return;
+    const remaining=1-Math.max(0,Math.min(1,progress));
+    const now=context.currentTime;
+    try{
+      if(!this.reel){
+        if(!this.noise){
+          this.noise=context.createBuffer(1,Math.ceil(context.sampleRate*2),context.sampleRate);
+          const samples=this.noise.getChannelData(0);
+          let smooth=0;
+          for(let i=0;i<samples.length;i++){
+            smooth=.73*smooth+.27*(Math.random()*2-1);
+            // Short seam fade prevents a click at the loop boundary.
+            samples[i]=smooth*Math.min(1,i/128,(samples.length-1-i)/128);
+          }
+        }
+        const source=context.createBufferSource(),filter=context.createBiquadFilter(),gain=context.createGain();
+        source.buffer=this.noise;source.loop=true;
+        filter.type="bandpass";filter.Q.value=.65;
+        filter.frequency.value=170+1050*remaining;
+        gain.gain.value=.0001;
+        source.connect(filter);filter.connect(gain);gain.connect(context.destination);
+        const voice={source,nodes:[source,filter,gain]};
+        this.reel={voice,filter,gain};
+        source.start(now);
+        this.lastSpinUpdate=-Infinity;
+      }
+      if(now-this.lastSpinUpdate>=.045){
+        this.lastSpinUpdate=now;
+        this.reel.filter.frequency.setTargetAtTime(170+1050*remaining,now,.045);
+        this.reel.gain.gain.setTargetAtTime(.025+.085*remaining,now,.035);
+      }
+    }catch{this.release(this.reel?.voice||null);this.reel=null;}
+  }
+  private tone(context:AudioContext,hz:number,endHz:number,start:number,duration:number,volume:number,type:OscillatorType="sine"):ReelVoice {
+    const oscillator=context.createOscillator(),gain=context.createGain();
+    const voice={source:oscillator,nodes:[oscillator,gain]};
+    try{
+      oscillator.type=type;
+      oscillator.frequency.setValueAtTime(hz,start);
+      oscillator.frequency.exponentialRampToValueAtTime(endHz,start+duration);
+      gain.gain.setValueAtTime(.0001,start);
+      gain.gain.linearRampToValueAtTime(volume,start+.009);
+      gain.gain.exponentialRampToValueAtTime(.0001,start+duration);
+      oscillator.connect(gain);gain.connect(context.destination);
+      oscillator.onended=()=>{
+        if(this.tick===voice)this.tick=null;
+        this.notes.delete(voice);
+        for(const node of voice.nodes){try{node.disconnect();}catch{}}
+      };
+      oscillator.start(start);oscillator.stop(start+duration+.005);
+      return voice;
+    }catch(error){this.release(voice);throw error;}
+  }
+  play(){
+    const context=this.active();if(!context)return;
+    const now=context.currentTime;
+    if(now-this.lastTick<.06)return;
+    this.lastTick=now;
+    this.release(this.tick);this.tick=null;
+    try{this.tick=this.tone(context,820,440,now,.032,.022);}catch{}
+  }
+  finish(result:ReelResultSound){
+    this.stop();
+    const context=this.active();if(!context)return;
+    const now=context.currentTime;
+    // Original short motifs, all end before the existing 650 ms result transition.
+    // A loss never triggers a celebratory sound, even if it includes NFT prizes.
+    const melody: [number,number,number,number][] = result==="win"?
+      [[523.25,0,.15,.043],[659.25,.085,.16,.043],[783.99,.17,.18,.043],[1046.5,.255,.33,.055],[523.25,.255,.33,.025]]:
+      result==="loss"?[[329.63,0,.19,.042],[261.63,.13,.22,.04],[220,.27,.31,.036]]:
+      [[440,0,.16,.032],[440,.16,.23,.025]];
+    try{
+      for(const [hz,offset,duration,volume] of melody){
+        const voice=this.tone(context,hz,hz,now+offset,duration,volume,result==="win"?"triangle":"sine");
+        this.notes.add(voice);
+      }
+    }catch{this.stop();}
+  }
+  dispose(){
+    this.stop();
+    const context=this.context;
+    this.context=null;this.noise=null;
+    try{if(context&&context.state!=="closed")void context.close().catch(()=>{});}catch{}
+  }
+}
+function CaseRoulette({c,selected,fast,onComplete,audio}:{c:CaseItem;selected:CasePrize[];fast:boolean;onComplete:()=>void;audio:CaseReelAudio}) {
+  const {byId}=React.useContext(CatalogContext);
   const stopIndex=35;
   const tileWidth=54;
   const tileGap=8;
@@ -169,6 +321,8 @@ function CaseRoulette({c,selected,fast,onComplete}:{c:CaseItem;selected:CasePriz
   }),[c.id,prizeKey]);
   const viewportRef=useRef<HTMLDivElement>(null);
   const completedLanes=useRef<Set<number>>(new Set());
+  const lastSoundTile=useRef(0);
+  useEffect(()=>()=>audio.stop(),[audio]);
   const onCompleteRef=useRef(onComplete);
   const [padding,setPadding]=useState(0);
   const [stopped,setStopped]=useState(false);
@@ -192,7 +346,7 @@ function CaseRoulette({c,selected,fast,onComplete}:{c:CaseItem;selected:CasePriz
   const laneComplete=(lane:number)=>{
     if(completedLanes.current.has(lane))return;
     completedLanes.current.add(lane);
-    if(completedLanes.current.size===tracks.length)setStopped(true);
+    if(completedLanes.current.size===tracks.length){audio.finish(caseResultSound(c,selected,byId));setStopped(true);}
   };
   return <div className="case-roulette-multi" ref={viewportRef}>
     <div className="case-roulette-lanes">
@@ -203,6 +357,15 @@ function CaseRoulette({c,selected,fast,onComplete}:{c:CaseItem;selected:CasePriz
             initial={{x:0}}
             animate={{x:-(stopIndex*stride)}}
             transition={{duration:fast?1.15:6.2,ease:[0.08,0.72,0.12,1]}}
+            onUpdate={values=>{
+              if(lane!==0||completedLanes.current.has(0))return;
+              if(typeof values.x==="number")audio.spin(-values.x/(stride*stopIndex));
+              const tile=caseReelTile(values.x,stride,stopIndex);
+              if(tile>lastSoundTile.current){
+                lastSoundTile.current=tile;
+                if(tile<stopIndex)audio.play();
+              }
+            }}
             onAnimationComplete={()=>laneComplete(lane)}>
             {track.map((prize,index)=><div
               className={`case-wheel-item case-roulette-item${stopped&&index===stopIndex?" is-winner":""}`}
@@ -1447,6 +1610,22 @@ function CaseDetail({c,opening,roulettePrizes,rouletteFastMode,openCount,fastMod
   const prizes=c.items.map(item=>({item,gift:byId.get(item.gift_id)})).sort((a,b)=>Number(isStarPrize(a.item))-Number(isStarPrize(b.item)));
   const count=c.id==="free-case"?1:Math.max(1,Math.min(5,openCount));
   const totalCost=c.price_stars*count;
+  const [soundEnabled,setSoundEnabled]=useState(readCaseSound);
+  const audioRef=useRef<CaseReelAudio|null>(null);
+  if(!audioRef.current)audioRef.current=new CaseReelAudio(soundEnabled);
+  const audio=audioRef.current;
+  useEffect(()=>{
+    const onVisibility=()=>{if(document.hidden)audio.stop();};
+    document.addEventListener("visibilitychange",onVisibility);
+    return()=>{document.removeEventListener("visibilitychange",onVisibility);audio.dispose();};
+  },[audio]);
+  const toggleSound=()=>{
+    const next=!soundEnabled;
+    audio.setEnabled(next);
+    if(next)audio.unlock();
+    setSoundEnabled(next);
+    try{localStorage.setItem(CASE_SOUND_KEY,next?"on":"off");}catch{}
+  };
   const multiHeight=count>1?Math.max(235,count*62+72):undefined;
   const countOptions=c.id==="free-case"?[1]:[1,2,3,4,5];
   return <div className="page-stack case-detail-page">
@@ -1455,7 +1634,7 @@ function CaseDetail({c,opening,roulettePrizes,rouletteFastMode,openCount,fastMod
       <div className="case-wheel-pointer case-wheel-pointer-top" aria-hidden="true"/>
       <div className="case-wheel-pointer case-wheel-pointer-bottom" aria-hidden="true"/>
       {roulettePrizes
-        ? <CaseRoulette c={c} selected={roulettePrizes} fast={c.id==="free-case"?false:rouletteFastMode} onComplete={onRouletteComplete}/>
+        ? <CaseRoulette c={c} selected={roulettePrizes} fast={c.id==="free-case"?false:rouletteFastMode} onComplete={onRouletteComplete} audio={audio}/>
         : opening
           ? <div className="case-wheel-window case-wheel-loading"><span>Подготавливаем прокрутку…</span></div>
           : <CaseMultiPreview c={c} count={count}/>}
@@ -1463,7 +1642,7 @@ function CaseDetail({c,opening,roulettePrizes,rouletteFastMode,openCount,fastMod
     </div>
     <div className="case-open-footer">
       {c.id==="free-case" && freeCaseRemainingMs>0 && <div className="free-case-cooldown"><Clock3 size={14}/><b>{formatCompactCountdown(freeCaseRemainingMs)}</b></div>}
-      <Button kind="primary" disabled={opening||(c.id==="free-case"&&freeCaseRemainingMs>0)} onClick={()=>onOpen(c.id==="free-case"?false:fastMode)}>
+      <Button kind="primary" disabled={opening||(c.id==="free-case"&&freeCaseRemainingMs>0)} onClick={()=>{audio.unlock();onOpen(c.id==="free-case"?false:fastMode);}}>
         {opening?"Открываем...":c.price_stars===0?"Открыть бесплатно":<>Открыть за <CurrencyIcon/> {fmt(totalCost)}</>}
       </Button>
       <div className="case-open-controls">
@@ -1471,6 +1650,9 @@ function CaseDetail({c,opening,roulettePrizes,rouletteFastMode,openCount,fastMod
           {countOptions.map(n=><button key={n} type="button" className={count===n?"active":""} disabled={opening} onClick={()=>onCountChange(n)}>x{n}</button>)}
         </div>
         {c.id!=="free-case"&&<button className={`case-quick-open ${fastMode?"active":""}`} type="button" title={fastMode?"Обычная прокрутка":"Быстрая прокрутка"} aria-label="Быстрая прокрутка" aria-pressed={fastMode} disabled={opening} onClick={()=>onFastModeChange(!fastMode)}><Zap size={20} fill={fastMode?"currentColor":"none"}/></button>}
+        <button className={`case-quick-open ${soundEnabled?"active":""}`} type="button" title={soundEnabled?"Выключить звук":"Включить звук"} aria-label="Звук рулетки" aria-pressed={soundEnabled} onClick={toggleSound}>
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Z"/>{soundEnabled?<><path d="M15 9a4 4 0 0 1 0 6"/><path d="M18 6a8 8 0 0 1 0 12"/></>:<><path d="m16 9 5 6"/><path d="m21 9-5 6"/></>}</svg>
+        </button>
       </div>
     </div>
     <div className="section-row"><h2>Что может выпасть</h2><span className="muted">{prizes.length} призов</span></div>
@@ -1756,9 +1938,11 @@ function upgradeArcGeometry(chance:number) {
   const length=circumference*span/360;
   return {span,start:(180-span/2+360)%360,dashArray:`${length} ${Math.max(0,circumference-length)}`,dashOffset:length/2};
 }
-function upgradeStopDegrees(chance:number,success:boolean):number {
+function upgradeStopDegrees(chance:number,roll:number):number {
   const arc=upgradeArcGeometry(chance);
-  return (arc.start+(success?arc.span/2:arc.span+(360-arc.span)/2))%360;
+  // The server draws a uniform integer from 0 to 9999. Use that same draw,
+  // at the center of its angular cell, instead of inventing a second result.
+  return (arc.start+(roll+.5)*360/10000)%360;
 }
 function UpgradeScreen({inventory,balance,onBalance,initialUid,token,onBack,onRemove,onAdd,onToast,onBusy}:{inventory:OwnedGift[];balance:number;onBalance:(value:number)=>void;initialUid:string;token:string;onBack:()=>void;onRemove:(uid:string)=>void;onAdd:(id:string,uid:string)=>void;onToast:(s:string)=>void;onBusy:(busy:boolean)=>void}) {
   const {gifts,byId}=React.useContext(CatalogContext);
@@ -1818,13 +2002,13 @@ function UpgradeScreen({inventory,balance,onBalance,initialUid,token,onBack,onRe
     const request=isStars?requestRef.current:null;
     running.current=true;onBusy(true);setPreview(null);setDisplayChance(chance);setSpinning(true);setSettled(null);setOutcome(null);tap();
     try {
-      const result=await api<{success:boolean;chance:number;inventory_id:number|null;balance:number}>("/api/upgrades",{...(isStars?{stars:stake,request_id:request!.id}:{inventory_id:Number(source!.uid)}),target_gift_id:target.id,expected_chance_bp:request?.chanceBp??preview.chance_bp});
+      const result=await api<{success:boolean;chance:number;roll:number;inventory_id:number|null;balance:number}>("/api/upgrades",{...(isStars?{stars:stake,request_id:request!.id}:{inventory_id:Number(source!.uid)}),target_gift_id:target.id,expected_chance_bp:request?.chanceBp??preview.chance_bp});
       if(isStars)requestRef.current=null;
       const success=!!result.success,finalChance=result.chance;
       const newInventoryId=result.inventory_id?String(result.inventory_id):undefined;
       if(success&&!newInventoryId)throw new Error("Сервер не вернул ID улучшенного подарка");
       setDisplayChance(finalChance);
-      const stopDegrees=upgradeStopDegrees(finalChance,success);
+      const stopDegrees=upgradeStopDegrees(finalChance,result.roll);
       const from=wheelRotation.current;
       const end=from+360*6+((stopDegrees-(from%360)+360)%360);
       const duration=reduced?0:4200;
