@@ -33,7 +33,8 @@ ADMIN_IDS = {x.strip() for x in os.getenv("ADMIN_TG_IDS", "").split(",") if x.st
 GIFTS_FILE = BASE / "catalog" / "gifts.json"
 CASES_FILE = BASE / "catalog" / "cases.json"
 
-APP_BUILD = "20261130-deploy-15"
+APP_BUILD = "20261201-deploy-15-pity7"
+CASE_GUARANTEE_EVERY = 7
 
 app = FastAPI(title="CloudeGift API", version="0.1.0")
 app.add_middleware(
@@ -113,6 +114,10 @@ def init_db():
           tg_id INTEGER NOT NULL, case_id TEXT NOT NULL, open_count INTEGER NOT NULL DEFAULT 0,
           PRIMARY KEY(tg_id,case_id),
           FOREIGN KEY(tg_id) REFERENCES users(tg_id), FOREIGN KEY(case_id) REFERENCES cases(id)
+        );
+        CREATE TABLE IF NOT EXISTS upgrade_retry(
+          tg_id INTEGER PRIMARY KEY, target_gift_id TEXT NOT NULL, stake_stars INTEGER NOT NULL,
+          FOREIGN KEY(tg_id) REFERENCES users(tg_id), FOREIGN KEY(target_gift_id) REFERENCES gifts(id)
         );
         CREATE TABLE IF NOT EXISTS inventory(
           id INTEGER PRIMARY KEY AUTOINCREMENT, tg_id INTEGER NOT NULL, gift_id TEXT NOT NULL,
@@ -377,6 +382,7 @@ class PromoBody(BaseModel):
 class UpgradeBody(BaseModel):
     inventory_id: int
     target_gift_id: str
+    expected_chance_bp: int = Field(..., ge=0, le=10000, strict=True)
 
 class WithdrawalBody(BaseModel):
     asset_type: str
@@ -602,7 +608,7 @@ def next_case_open_number(con, tg_id: int, case_id: str) -> int:
 
 
 def select_case_prize(con, items, case_price: int, opening_number: int):
-    """Select a normal prize, or a premium NFT on every 20th opening for this case."""
+    """Select a normal prize, or a premium NFT on every seventh opening for this case."""
     gift_rows = con.execute("SELECT id,price_stars FROM gifts").fetchall()
     gift_prices = {row["id"]: int(row["price_stars"]) for row in gift_rows}
     premium = []
@@ -619,7 +625,7 @@ def select_case_prize(con, items, case_price: int, opening_number: int):
         else:
             common.append(item)
 
-    guaranteed = opening_number % 20 == 0
+    guaranteed = opening_number % CASE_GUARANTEE_EVERY == 0
     pool = premium if guaranteed else common
     if not pool:
         raise HTTPException(500, "Для кейса не настроен пул обычных или редких призов")
@@ -680,7 +686,7 @@ def open_case(case_id: str, user=Depends(current_user)):
     return {"gift_id":selected,"gift":dict(gift),"star_reward":star_reward,
             "balance":new_balance,"roll":roll,"inventory_id":inventory_id,
             "opening_number":opening_number,"rare_guaranteed":guaranteed,
-            "opens_until_guarantee":20-(opening_number%20)}
+            "opens_until_guarantee":CASE_GUARANTEE_EVERY-(opening_number%CASE_GUARANTEE_EVERY)}
 
 
 @app.post("/api/cases/{case_id}/open-batch")
@@ -723,7 +729,7 @@ def open_case_batch(case_id: str, body: CaseOpenBatchBody, user=Depends(current_
             results.append({"gift_id":selected,"gift":dict(gift) if gift else None,
                             "star_reward":star_reward,"inventory_id":inventory_id,"roll":roll,
                             "opening_number":opening_number,"rare_guaranteed":guaranteed,
-                            "opens_until_guarantee":20-(opening_number%20)})
+                            "opens_until_guarantee":CASE_GUARANTEE_EVERY-(opening_number%CASE_GUARANTEE_EVERY)})
         con.execute("UPDATE users SET balance=? WHERE tg_id=?",(new_balance,user["tg_id"]))
     return {"results":results,"balance":new_balance,"count":body.count}
 
@@ -929,28 +935,48 @@ def buy_gift(gift_id: str, user=Depends(current_user)):
         log_action(con,user["tg_id"],user["tg_id"],"shop_buy",gift_id)
     return {"ok":True,"balance":new_balance,"gift_id":gift_id,"inventory_id":inventory_id}
 
+def upgrade_parameters(con, tg_id: int, inventory_id: int, target_gift_id: str):
+    source=con.execute("""SELECT i.*,g.price_stars FROM inventory i JOIN gifts g ON g.id=i.gift_id
+      WHERE i.id=? AND i.tg_id=? AND i.status='owned'""",(inventory_id,tg_id)).fetchone()
+    target=con.execute("SELECT * FROM gifts WHERE id=?",(target_gift_id,)).fetchone()
+    if not source or not target or target["id"].startswith("stars-"):
+        raise HTTPException(404,"Предмет не найден")
+    stake, price = source["price_stars"], target["price_stars"]
+    if stake <= 0 or price <= 0 or stake * 4 > price * 3:
+        raise HTTPException(400,"Выберите цель с базовым шансом до 75% включительно")
+    retry=con.execute("SELECT target_gift_id,stake_stars FROM upgrade_retry WHERE tg_id=?",(tg_id,)).fetchone()
+    guaranteed=bool(retry and retry["target_gift_id"]==target_gift_id and retry["stake_stars"]==stake)
+    chance_bp=10000 if guaranteed else stake * 10000 // price
+    return source,target,chance_bp,guaranteed
+
+@app.get("/api/upgrades/chance")
+def upgrade_chance(inventory_id: int, target_gift_id: str, user=Depends(current_user)):
+    with connect() as con:
+        con.execute("BEGIN")
+        _,_,chance_bp,guaranteed=upgrade_parameters(con,user["tg_id"],inventory_id,target_gift_id)
+    return {"chance_bp":chance_bp,"chance":chance_bp/100,"guaranteed":guaranteed}
+
 @app.post("/api/upgrades")
 def upgrade(body: UpgradeBody, user=Depends(current_user)):
     with connect() as con:
         con.execute("BEGIN IMMEDIATE")
-        source=con.execute("""SELECT i.*,g.price_stars FROM inventory i JOIN gifts g ON g.id=i.gift_id
-          WHERE i.id=? AND i.tg_id=? AND i.status='owned'""",(body.inventory_id,user["tg_id"])).fetchone()
-        target=con.execute("SELECT * FROM gifts WHERE id=?",(body.target_gift_id,)).fetchone()
-        if not source or not target: raise HTTPException(404,"Предмет не найден")
-        stake, price = source["price_stars"], target["price_stars"]
-        if stake <= 0 or price <= 0 or stake * 4 > price * 3:
-            raise HTTPException(400,"Выберите цель с шансом до 75% включительно")
-        chance_bp = stake * 10000 // price
+        source,target,chance_bp,guaranteed=upgrade_parameters(con,user["tg_id"],body.inventory_id,body.target_gift_id)
+        if body.expected_chance_bp!=chance_bp:
+            raise HTTPException(409,"Шанс изменился. Проверьте новый процент перед повторной попыткой.")
         roll=secrets.randbelow(10000); success=roll<chance_bp
         new_inventory_id=None
         if success:
             con.execute("UPDATE inventory SET status='upgraded' WHERE id=?",(body.inventory_id,))
             cur=con.execute("INSERT INTO inventory(tg_id,gift_id,acquired_at) VALUES(?,?,?)",(user["tg_id"],target["id"],now()))
             new_inventory_id=cur.lastrowid
+            con.execute("DELETE FROM upgrade_retry WHERE tg_id=?",(user["tg_id"],))
         else:
             con.execute("UPDATE inventory SET status='burned' WHERE id=?",(body.inventory_id,))
-        log_action(con,user["tg_id"],user["tg_id"],"upgrade",f"{source['gift_id']}->{target['id']};chance={chance_bp};roll={roll};success={success}")
-    return {"success":success,"chance":chance_bp/100,"roll":roll,"gift_id":target["id"] if success else None,"inventory_id":new_inventory_id}
+            con.execute("""INSERT INTO upgrade_retry(tg_id,target_gift_id,stake_stars) VALUES(?,?,?)
+              ON CONFLICT(tg_id) DO UPDATE SET target_gift_id=excluded.target_gift_id,stake_stars=excluded.stake_stars""",
+              (user["tg_id"],target["id"],source["price_stars"]))
+        log_action(con,user["tg_id"],user["tg_id"],"upgrade",f"{source['gift_id']}->{target['id']};chance={chance_bp};roll={roll};success={success};guaranteed={int(guaranteed)}")
+    return {"success":success,"chance":chance_bp/100,"roll":roll,"gift_id":target["id"] if success else None,"inventory_id":new_inventory_id,"guaranteed":guaranteed}
 
 @app.post("/api/inventory/{inventory_id}/sell")
 def sell_inventory(inventory_id: int, user=Depends(current_user)):

@@ -41,10 +41,10 @@ async def start(message:Message, command:CommandObject):
     try:
         me = await bot.get_me()
         if main_app_available(me, FULLSCREEN_MAIN_APP):
-            buttons = [[InlineKeyboardButton(text="☁️ Открыть Cloude Case", url=main_app_url(me.username, payload))],
-                       [InlineKeyboardButton(text="Открыть обычным способом", web_app=WebAppInfo(url=url))]]
+            buttons = [[InlineKeyboardButton(text="☁️ Открыть Cloude Case", url=main_app_url(me.username, payload))]]
     except Exception:
         logging.exception("Не удалось проверить Main Mini App; оставляем обычную кнопку запуска")
+    buttons.append([InlineKeyboardButton(text="Подписаться на канал", url="https://t.me/CloudeCaseNews")])
     keyboard=InlineKeyboardMarkup(inline_keyboard=buttons)
     await message.answer(
         "☁️ <b>Добро пожаловать в CloudeGift!</b>\n\n"

@@ -38,7 +38,7 @@ type CrashState = {
 type OwnedGift = { uid: string; giftId: string; acquiredAt: number };
 type Page = "games"|"leaders"|"shop"|"profile"|"cases"|"case-detail"|"free-case"|"upgrade"|"slots"|"crash"|"mines"|"admin";
 type PaymentMethod = "gram"|"stars"|"gift";
-const UI_BUILD = "20261130-deploy-15";
+const UI_BUILD = "20261201-deploy-15-pity7";
 const NAV_PAGES: Page[] = ["games","leaders","shop","profile","cases"];
 // Store only navigation preferences, never balances, inventory, credentials or payment results.
 function readUiSession():{page:Page;method:PaymentMethod;topup:boolean} {
@@ -1460,7 +1460,7 @@ function CaseDetail({c,opening,roulettePrizes,rouletteFastMode,openCount,fastMod
     </div>
     <div className="section-row"><h2>Что может выпасть</h2><span className="muted">{prizes.length} призов</span></div>
     {!opening&&<div className="reel-preview-note"><span className="live-dot"/> {count>1?`Одновременно откроется ${count} кейса`:"Внутри кейса — оригинальные Telegram Gifts"}</div>}
-    {c.id!=="free-case"&&<div className="case-pity-note"><Shield size={15}/><span>Дорогой NFT гарантирован на каждом 20-м открытии этого кейса. В обычных открытиях: NFT, 100 ⭐ (5%) или 300 ⭐ (1,5%).</span></div>}
+    {c.id!=="free-case"&&<div className="case-pity-note"><Shield size={15}/><span>На каждом 7-м открытии этого кейса гарантирован NFT стоимостью не ниже цены кейса. В остальных открытиях — NFT дешевле цены кейса или 100/300 ⭐ (по весам призов).</span></div>}
     <div className="prize-carousel">
       {prizes.map(({item,gift})=>{
         const value=isStarPrize(item)?starPrizeAmount(item):(gift?.price_stars||0);
@@ -1753,7 +1753,21 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
   const sourceGift=source?byId.get(source.giftId):undefined;
   const targets=gifts.filter(g=>sourceGift&&sourceGift.price_stars>0&&g.price_stars*3>=sourceGift.price_stars*4).sort((a,b)=>a.price_stars-b.price_stars);
   const target=targets.find(g=>g.id===targetId);
-  const chance=sourceGift&&target?Math.floor(sourceGift.price_stars*10000/target.price_stars)/100:0;
+  const [preview,setPreview]=useState<{key:string;chance_bp:number}|null>(null);
+  const [previewVersion,setPreviewVersion]=useState(0);
+  const previewKey=source&&sourceGift&&target?`${source.uid}:${target.id}:${sourceGift.price_stars}:${target.price_stars}`:"";
+  useEffect(()=>{
+    let active=true;
+    setPreview(null);
+    if(token&&source&&target&&previewKey&&!spinning){
+      api<{chance_bp:number}>(`/api/upgrades/chance?inventory_id=${encodeURIComponent(source.uid)}&target_gift_id=${encodeURIComponent(target.id)}`)
+        .then(result=>{if(active)setPreview({key:previewKey,chance_bp:result.chance_bp});})
+        .catch(()=>{if(active)setPreview(null);});
+    }
+    return()=>{active=false;};
+  },[token,previewKey,previewVersion,spinning]);
+  const ready=!!preview&&preview.key===previewKey;
+  const chance=ready?preview!.chance_bp/100:0;
   const quickTarget=(mult:number)=>{
     if(!sourceGift)return;
     const next=targets.find(g=>g.price_stars>=sourceGift.price_stars*mult);
@@ -1762,13 +1776,14 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
   const run=async()=>{
     if(!source||!sourceGift||!target){onToast("Выбери исходный и целевой подарок");return;}
     if(running.current)return;
-    running.current=true;onBusy(true);setDisplayChance(chance);setSpinning(true);setSettled(null);setOutcome(null);tap();
+    if(!ready||!preview){setPreviewVersion(v=>v+1);onToast("Проверяем шанс апгрейда");return;}
+    running.current=true;onBusy(true);setPreview(null);setDisplayChance(chance);setSpinning(true);setSettled(null);setOutcome(null);tap();
     try {
       let success:boolean;
       let finalChance=chance;
       let newInventoryId:string|undefined;
       if(!token || !/^\d+$/.test(source.uid))throw new Error("Открой бота заново и выбери подарок из инвентаря");
-      const result:any=await api("/api/upgrades",{inventory_id:Number(source.uid),target_gift_id:target.id});
+      const result:any=await api("/api/upgrades",{inventory_id:Number(source.uid),target_gift_id:target.id,expected_chance_bp:preview.chance_bp});
       success=!!result.success;
       finalChance=result.chance;
       newInventoryId=result.inventory_id?String(result.inventory_id):undefined;
@@ -1794,14 +1809,15 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
       tap();
     } catch(e:any) {
       setDisplayChance(null);setSettled(null);onToast("Апгрейд не выполнен: "+e.message);
-    } finally {running.current=false;onBusy(false);setSpinning(false);}
+    } finally {running.current=false;onBusy(false);setSpinning(false);setPreviewVersion(v=>v+1);}
   };
   const clearResult=()=>{setOutcome(null);setDisplayChance(null);setSettled(null);setTargetId("");setSourceUid(inventory[0]?.uid||"");};
   const resetSelection=()=>{setDisplayChance(null);setSettled(null);};
   const shownChance=displayChance??chance;
   const chanceLabel=shownChance>0&&shownChance<.01?"< 0,01":Number(shownChance.toFixed(2)).toLocaleString("ru-RU");
+  const showChance=displayChance!==null||!!(target&&ready);
   return <div className="page-stack upgrade-page">
-    <div className="page-title"><h1>Апгрейдер</h1><p>Максимальный шанс — 75%. При неудаче исходный подарок сгорает.</p></div>
+    <div className="page-title"><h1>Апгрейдер</h1><p>Обычный шанс до 75%. После неудачи повтор с той же целью и стоимостью исходного подарка гарантирован (100%). При неудаче подарок сгорает.</p></div>
     <div className={`precision-wheel ${spinning?"is-spinning":""} ${settled?`is-${settled}`:""}`} aria-label={`Шанс улучшения ${chanceLabel}%`}>
       <svg className="precision-dial" viewBox="0 0 300 300" aria-hidden="true">
         <circle cx="150" cy="150" r="145" fill="none" stroke="#ffffff08"/>
@@ -1811,7 +1827,7 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
         <circle cx="150" cy="150" r="100" fill="#1a1e24" stroke="#ffffff0a"/>
       </svg>
       <div ref={rotor} className="precision-rotor"><div className="precision-needle"/></div>
-      <div className="precision-center"><span>{spinning?"АПГРЕЙД":"ШАНС УСПЕХА"}</span><strong>{target||displayChance!==null?chanceLabel:"—"}<small>{target||displayChance!==null?"%":""}</small></strong><p>{settled?settled==="success"?"Готово":"Не в этот раз":spinning?"Улучшение подарка":sourceGift&&target?`×${(target.price_stars/sourceGift.price_stars).toFixed(2)}`:"Выберите подарки"}</p></div>
+      <div className="precision-center"><span>{spinning?"АПГРЕЙД":"ШАНС УСПЕХА"}</span><strong>{showChance?chanceLabel:"—"}<small>{showChance?"%":""}</small></strong><p>{settled?settled==="success"?"Готово":"Не в этот раз":spinning?"Улучшение подарка":sourceGift&&target?`×${(target.price_stars/sourceGift.price_stars).toFixed(2)}`:"Выберите подарки"}</p></div>
     </div>
     <div className="upgrade-legend"><span><i/>Успех</span><span><i/>Неудача</span></div>
     <div className="upgrade-picks">
@@ -1826,7 +1842,8 @@ function UpgradeScreen({inventory,initialUid,token,onBack,onRemove,onAdd,onToast
       </button>
     </div>
     <div className="upgrade-quick"><span>Быстрый выбор цели</span><div>{[2,3,4,10].map(x=><button key={x} disabled={spinning||!sourceGift||!targets.some(g=>g.price_stars>=sourceGift.price_stars*x)} onClick={()=>quickTarget(x)}>x{x}</button>)}</div></div>
-    <Button disabled={spinning||!sourceGift||!target} onClick={run}>{spinning?"Идёт апгрейд…":"Улучшить подарок"}</Button>
+    <Button disabled={spinning||!sourceGift||!target||!ready} onClick={run}>{spinning?"Идёт апгрейд…":"Улучшить подарок"}</Button>
+    {target&&!ready&&!spinning&&<button type="button" className="text-action" onClick={()=>setPreviewVersion(v=>v+1)}>Обновить шанс</button>}
     {!inventory.length&&<div className="empty-state"><Gift size={28}/><b>Инвентарь пуст</b><span>Сначала открой кейс или получи подарок в магазине</span></div>}
     <AnimatePresence>
       {picker && <Modal onClose={()=>setPicker(null)}>
