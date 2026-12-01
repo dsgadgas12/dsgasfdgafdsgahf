@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const root = path.join(__dirname, '..');
 const files = [
   'frontend/src/App.tsx',
-  'webapp/assets/index-v15-pity7-upgrade-random-stop.js'
+  'webapp/assets/'+fs.readFileSync(path.join(root,'webapp/index.html'),'utf8').match(/src="\/assets\/(index-[^"/]+\.js)"/)[1]
 ];
 const norm = x => ((x % 360) + 360) % 360;
 for (const file of files) {

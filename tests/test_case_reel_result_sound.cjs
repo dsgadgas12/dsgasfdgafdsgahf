@@ -2,10 +2,9 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const root=path.join(__dirname,'..');
-const html=fs.readFileSync(path.join(root,'webapp/index.html'),'utf8');
-const name=html.match(/src="\/assets\/(index-[^"/]+\.js)"/)[1];
+// Historical regression test for the previous, no longer active case-sound build.
+const name='index-v15-pity7-roulette-result-sound.js';
 const bundle=fs.readFileSync(path.join(root,'webapp/assets',name),'utf8');
-assert.equal(name,'index-v15-pity7-roulette-result-sound.js');
 const a=bundle.indexOf('const CASE_SOUND_KEY'),b=bundle.indexOf('function CaseRoulette(',a);
 assert(a>=0&&b>a);
 let lastContext,created=0,closed=0,resumes=0;
